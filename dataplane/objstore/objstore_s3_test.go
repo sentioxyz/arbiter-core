@@ -458,7 +458,7 @@ func TestS3_RestoreAndGateKeepsOnlyTheManifestsPartsFromABackupAheadOfPublicatio
 	if len(res.Classification.Keep) != 2 || len(res.Classification.Drop) != 1 {
 		t.Fatalf("kept %v, dropped %v; want the two published parts kept and the later one dropped", res.Classification.Keep, res.Classification.Drop)
 	}
-	// RESTORE recreates the scratch from the backed-up CREATE, so it keeps
+	// The scratch created from the local schema must keep
 	// hg_safe's merge pin: no background merge changes the scratch's parts
 	// between the restore, the scan and the DROP PART.
 	var engine string

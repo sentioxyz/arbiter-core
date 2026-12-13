@@ -13,6 +13,7 @@ import (
 	"github.com/housegate/housegate/pkg/replay/payloadexec"
 
 	"github.com/sentioxyz/arbiter-core/dataplane/chparts"
+	"github.com/sentioxyz/arbiter-core/dataplane/ddl"
 	"github.com/sentioxyz/arbiter-core/member/gate"
 )
 
@@ -21,9 +22,8 @@ type BackupRef struct {
 	Bucket Bucket
 	Owner  uint64
 	Name   string
-	// Base is the backup's index Base, empty for a full backup. A RESTORE
-	// with a session token passes it as base_backup (RestoreSQLAt); a static
-	// key pair does not use it.
+	// Base is empty for a full backup and names the full backup of a
+	// differential. Both key types explicitly pin it during RESTORE.
 	Base        string
 	Credentials Credentials
 }
@@ -90,7 +90,7 @@ func manifestPartition(m replay.SafeSnapshotManifest, tableID, partitionID strin
 // Foreign), then every needed hash kept once, gate.Closure and
 // gate.PartitionSet.
 //
-// RESTORE creates the scratch from the backed-up CREATE, so it keeps
+// The local protocol schema defines the scratch, including
 // hg_safe's merge pin (max_bytes_to_merge_at_max_space_in_pool = 0) and no
 // merge changes its parts between the restore, the scan and the DROP PARTs.
 //
@@ -128,8 +128,20 @@ func RestoreAndGate(ctx context.Context, conn clickhouse.Conn, in GateInput) (Ga
 	if err != nil {
 		return GateResult{}, fmt.Errorf("objstore: table %s: %w", in.TableID, err)
 	}
+	if in.Schema.TableID != in.TableID || in.PhysicalTable != ddl.CHTableName(in.TableID) {
+		return GateResult{}, fmt.Errorf("objstore: restore schema or physical name does not match table %s", in.TableID)
+	}
+	pinned := ddl.DefaultMemberPinned("restore", 0, "")
+	pinned.StageDB = in.Scratch.Database
+	intent, err := ddl.ScratchIntent(pinned, in.Schema, in.Scratch.Table)
+	if err != nil {
+		return GateResult{}, fmt.Errorf("objstore: restore schema: %w", err)
+	}
 	if err := conn.Exec(ctx, "CREATE DATABASE IF NOT EXISTS "+ident(in.Scratch.Database)); err != nil {
 		return GateResult{}, fmt.Errorf("objstore: create database %s: %w", in.Scratch.Database, err)
+	}
+	if err := conn.Exec(ctx, intent.CreateFreshSQL()); err != nil {
+		return GateResult{}, fmt.Errorf("objstore: create scratch %s: %w", in.Scratch.Qualified(), err)
 	}
 	if err := restoreAsync(ctx, conn, in, clause); err != nil {
 		res.Reason = DrillRestoreFailed
@@ -186,7 +198,10 @@ func restoreAsync(ctx context.Context, conn clickhouse.Conn, in GateInput, claus
 		return err
 	}
 	defer closeLogged(closeEndpoint, slog.Default(), "owner", in.Backup.Owner, "backup", in.Backup.Name)
-	restore := RestoreSQLAt(endpoint, in.Backup.Owner, in.Backup.Name, in.Backup.Base, in.PhysicalTable, clause, in.Scratch)
+	restore, err := endpoint.checkedRestoreSQL(ctx, conn, in.Backup.Owner, in.Backup.Name, in.Backup.Base, in.PhysicalTable, clause, in.Scratch)
+	if err != nil {
+		return err
+	}
 	return runAsync(ctx, conn, restore, in.Backup.Credentials, "RESTORED")
 }
 

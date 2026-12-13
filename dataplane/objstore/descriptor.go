@@ -20,27 +20,37 @@ var errDescriptor = errors.New("objstore: missing or invalid backup descriptor")
 // The store must forbid overwriting published objects: the checked full
 // descriptor must still be the same object when ClickHouse opens it.
 func (e Endpoint) RestoreInto(ctx context.Context, conn clickhouse.Conn, owner uint64, name, base, table, clause string, target Scratch) error {
+	statement, err := e.checkedRestoreSQL(ctx, conn, owner, name, base, table, clause, target)
+	if err != nil {
+		return err
+	}
+	return e.creds.redact(conn.Exec(ctx, statement))
+}
+
+// checkedRestoreSQL applies the same descriptor and destination constraints
+// before either a synchronous RESTORE or an asynchronous drill.
+func (e Endpoint) checkedRestoreSQL(ctx context.Context, conn clickhouse.Conn, owner uint64, name, base, table, clause string, target Scratch) (string, error) {
 	if checkBackupName(name) != nil || (strings.HasSuffix(name, "-full") != (base == "")) {
-		return errDescriptor
+		return "", errDescriptor
 	}
 	if base != "" && (checkBackupName(base) != nil || !strings.HasSuffix(base, "-full") || base >= name) {
-		return errDescriptor
+		return "", errDescriptor
 	}
 	if err := e.checkDescriptor(ctx, conn, owner, name, base); err != nil {
-		return err
+		return "", err
 	}
 	// Refuse an unexpected base even if the top-level descriptor changes
 	// after inspection. Null cannot be opened for reading by ClickHouse.
 	pinned := "Null"
 	if base != "" {
 		if err := e.checkDescriptor(ctx, conn, owner, base, ""); err != nil {
-			return err
+			return "", err
 		}
 		pinned = e.Backup(owner, base)
 	}
 	sql := RestoreSQLAt(e, owner, name, "", table, clause, target) +
 		" SETTINGS create_table = 'must-exist', base_backup = " + pinned
-	return e.creds.redact(conn.Exec(ctx, sql))
+	return sql, nil
 }
 
 func (e Endpoint) checkDescriptor(ctx context.Context, conn clickhouse.Conn, owner uint64, name, base string) error {

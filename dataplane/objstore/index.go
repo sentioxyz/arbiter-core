@@ -26,8 +26,8 @@ type BackupIndex struct {
 	Name           string     `json:"name"`
 	Kind           BackupKind `json:"kind"`
 	// Base is the chain's full backup for a differential. Older static
-	// backups may point to a previous incremental link instead; those
-	// chains remain readable by their owner, never by a peer.
+	// backups may point to a previous incremental link instead. Their
+	// indexes remain readable for rotation, but cannot drive a restore.
 	Base        string `json:"base,omitempty"`
 	ChainLength uint32 `json:"chain_length"`
 	// StartedAt and FinishedAt are RFC 3339 UTC.

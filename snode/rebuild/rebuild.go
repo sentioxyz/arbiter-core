@@ -149,6 +149,9 @@ func Rebuild(ctx context.Context, cfg Config, conn clickhouse.Conn, in Inputs, s
 	if err := cfg.check(); err != nil {
 		return Report{}, err
 	}
+	if indexed, ok := store.(*indexStore); ok {
+		store = indexed.withPinned(cfg.Pinned)
+	}
 	if !slices.Contains(in.Registry.QuarantinedIndexers, cfg.IndexerID) {
 		return Report{}, refuse(ErrRebuildNotQuarantined, cfg.IndexerID)
 	}

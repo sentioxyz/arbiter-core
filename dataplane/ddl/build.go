@@ -38,9 +38,18 @@ type TableIntent struct {
 }
 
 // SQL renders the CREATE TABLE IF NOT EXISTS statement for the intent.
-func (t TableIntent) SQL() string {
+func (t TableIntent) SQL() string { return t.createSQL(true) }
+
+// CreateFreshSQL refuses to reuse an existing table, even if it is empty.
+func (t TableIntent) CreateFreshSQL() string { return t.createSQL(false) }
+
+func (t TableIntent) createSQL(ifNotExists bool) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "CREATE TABLE IF NOT EXISTS %s.%s (\n", QuoteIdent(t.Database), QuoteIdent(t.Table))
+	b.WriteString("CREATE TABLE ")
+	if ifNotExists {
+		b.WriteString("IF NOT EXISTS ")
+	}
+	fmt.Fprintf(&b, "%s.%s (\n", QuoteIdent(t.Database), QuoteIdent(t.Table))
 	for i, c := range t.Columns {
 		sep := ","
 		if i == len(t.Columns)-1 {

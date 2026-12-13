@@ -146,15 +146,16 @@ func TestIndexStoreReadsTheBackupIndex(t *testing.T) {
 	}
 }
 
-// echoConn fails every statement with an error that echoes it, as a server
-// error may echo a fragment of the statement that failed.
+// echoConn echoes the RESTORE on failure, as a server error may do.
 type echoConn struct {
-	clickhouse.Conn
-	statements []string
+	okConn
 }
 
 func (c *echoConn) Exec(_ context.Context, query string, _ ...any) error {
 	c.statements = append(c.statements, query)
+	if !strings.HasPrefix(query, "RESTORE ") {
+		return nil
+	}
 	return errors.New("code: 499, message: The AWS Access Key Id you provided does not exist in our records, while executing " + query)
 }
 
@@ -174,8 +175,9 @@ func TestIndexStoreRestoreRedactsTheSecretFromItsError(t *testing.T) {
 	err = s.RestorePartitions(context.Background(), conn, "db.t", []string{"p_a"}, "db__t__rebuild_1")
 
 	want := objstore.RestoreSQL(bucket, 2, "20261015T120000Z-full", "db__t", "PARTITIONS 'a'", objstore.Scratch{Database: "hg_promote", Table: "db__t__rebuild_1"}, creds)
-	if len(conn.statements) != 1 || conn.statements[0] != want {
-		t.Fatalf("statements = %q, want [%q]", conn.statements, want)
+	want += " SETTINGS create_table = 'must-exist', base_backup = Null"
+	if len(conn.statements) != 2 || conn.statements[0] != "CREATE TABLE `hg_promote`.`db__t__rebuild_1` AS `hg_safe`.`db__t`" || conn.statements[1] != want {
+		t.Fatalf("statements = %q, want scratch creation then %q", conn.statements, want)
 	}
 	if err == nil || strings.Contains(err.Error(), "s3cr3t") || !strings.Contains(err.Error(), "[redacted]") ||
 		!strings.HasPrefix(err.Error(), "rebuild: restore db.t partitions [p_a] of backup 20261015T120000Z-full into hg_promote.db__t__rebuild_1: code: 499") {
@@ -186,8 +188,36 @@ func TestIndexStoreRestoreRedactsTheSecretFromItsError(t *testing.T) {
 // okConn records every Exec and answers nil.
 type okConn struct {
 	clickhouse.Conn
-	statements []string
+	statements  []string
+	descriptors []string
+	badBase     bool
 }
+
+func (c *okConn) Query(_ context.Context, query string, _ ...any) (driver.Rows, error) {
+	if !strings.HasPrefix(query, "SELECT * FROM s3(") || !strings.Contains(query, "/.backup'") {
+		return nil, errors.New("unexpected query")
+	}
+	c.descriptors = append(c.descriptors, query)
+	blob := "<config><contents/></config>"
+	if c.badBase && strings.Contains(query, "-full/.backup'") {
+		blob = "<config><base_backup>S3('https://unexpected.invalid/')</base_backup><contents/></config>"
+	}
+	return &descriptorRows{blob: blob}, nil
+}
+
+type descriptorRows struct {
+	driver.Rows
+	blob string
+}
+
+func (r *descriptorRows) Next() bool { return r.blob != "" }
+func (r *descriptorRows) Scan(dest ...any) error {
+	*dest[0].(*string) = r.blob
+	r.blob = ""
+	return nil
+}
+func (r *descriptorRows) Close() error { return nil }
+func (r *descriptorRows) Err() error   { return nil }
 
 func (c *okConn) Exec(_ context.Context, query string, _ ...any) error {
 	c.statements = append(c.statements, query)
@@ -212,15 +242,26 @@ func TestIndexStoreRestoresADifferentialWithItsFullAsBase(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if len(conn.statements) != 3 || !strings.HasPrefix(conn.statements[0], "CREATE NAMED COLLECTION si_backup_") ||
-		!strings.HasPrefix(conn.statements[2], "DROP NAMED COLLECTION IF EXISTS si_backup_") {
+	if len(conn.statements) != 4 || !strings.HasPrefix(conn.statements[0], "CREATE NAMED COLLECTION si_backup_") ||
+		!strings.HasPrefix(conn.statements[3], "DROP NAMED COLLECTION IF EXISTS si_backup_") {
 		t.Fatalf("statements = %q", conn.statements)
 	}
-	restore := conn.statements[1]
+	if len(conn.descriptors) != 2 || !strings.Contains(conn.descriptors[0], "-incr/.backup'") || !strings.Contains(conn.descriptors[1], "-full/.backup'") {
+		t.Fatal("expected differential and full descriptor preflight")
+	}
+	restore := conn.statements[2]
 	if !strings.HasPrefix(restore, "RESTORE TABLE hg_safe.`db__t` AS `hg_promote`.`db__t__rebuild_1` PARTITIONS 'a' FROM S3(si_backup_") ||
-		!strings.Contains(restore, ", 'owner-2/20261016T120000Z-incr/') SETTINGS base_backup = S3(si_backup_") ||
+		!strings.Contains(restore, ", 'owner-2/20261016T120000Z-incr/') SETTINGS create_table = 'must-exist', base_backup = S3(si_backup_") ||
 		!strings.HasSuffix(restore, ", 'owner-2/20261015T120000Z-full/')") {
 		t.Fatalf("RESTORE = %s", restore)
+	}
+
+	bad := &okConn{badBase: true}
+	if err := s.RestorePartitions(context.Background(), bad, "db.t", []string{"p_a"}, "db__t__rebuild_2"); err == nil {
+		t.Fatal("accepted a nested base")
+	}
+	if len(bad.statements) != 3 || !strings.HasPrefix(bad.statements[2], "DROP NAMED COLLECTION") {
+		t.Fatal("expected cleanup without RESTORE on invalid descriptor")
 	}
 }
 

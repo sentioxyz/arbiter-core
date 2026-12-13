@@ -23,6 +23,9 @@ type indexRestoreConn struct {
 }
 
 func (c indexRestoreConn) Query(_ context.Context, query string, _ ...any) (driver.Rows, error) {
+	if strings.HasPrefix(query, "SELECT * FROM s3(") && strings.Contains(query, "/.backup'") {
+		return &descriptorRows{}, nil
+	}
 	if !strings.HasPrefix(query, "SELECT _file, * FROM s3(") {
 		return nil, errors.New("unexpected query after index read")
 	}
@@ -30,14 +33,15 @@ func (c indexRestoreConn) Query(_ context.Context, query string, _ ...any) (driv
 }
 
 func (c indexRestoreConn) QueryRow(_ context.Context, query string, _ ...any) driver.Row {
-	if strings.HasPrefix(query, "RESTORE TABLE ") {
+	if strings.HasPrefix(query, "RESTORE TABLE ") && strings.HasSuffix(query, " SETTINGS create_table = 'must-exist', base_backup = Null ASYNC") {
 		return errorRow{err: c.restoreErr}
 	}
 	return errorRow{err: errors.New("unexpected query after index read")}
 }
 
 func (c indexRestoreConn) Exec(_ context.Context, query string, _ ...any) error {
-	if strings.HasPrefix(query, "CREATE DATABASE IF NOT EXISTS ") {
+	if strings.HasPrefix(query, "CREATE DATABASE IF NOT EXISTS ") ||
+		(strings.HasPrefix(query, "CREATE TABLE `hg_rstage`.") && strings.Contains(query, "ENGINE = MergeTree")) {
 		return nil
 	}
 	return errors.New("unexpected exec after index read")
@@ -152,3 +156,17 @@ func TestDrillPropagatesRestoreCancellation(t *testing.T) {
 		})
 	}
 }
+
+type descriptorRows struct {
+	driver.Rows
+	read bool
+}
+
+func (r *descriptorRows) Next() bool { return !r.read }
+func (r *descriptorRows) Scan(dest ...any) error {
+	r.read = true
+	*dest[0].(*string) = "<config><contents/></config>"
+	return nil
+}
+func (r *descriptorRows) Close() error { return nil }
+func (r *descriptorRows) Err() error   { return nil }
