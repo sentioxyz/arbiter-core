@@ -73,6 +73,7 @@ func (r *indexRows) Err() error   { return nil }
 func TestBackuperRefusesIndexesFromAnotherNetwork(t *testing.T) {
 	foreign := BackupIndex{Format: BackupIndexFormat, NetworkID: "foreign", OwnerIndexerID: 1, Name: "20261015T031700Z-full", Kind: BackupFull, ChainLength: 1}
 	current := foreign
+	current.Kind, current.Base, current.ChainLength = BackupIncremental, foreign.Name, 2
 	current.NetworkID, current.Name = "current", "20261016T031700Z-incr"
 	for _, tc := range []struct {
 		name    string
@@ -108,7 +109,7 @@ func TestDrillPropagatesRestoreCancellation(t *testing.T) {
 	}
 	idx := BackupIndex{
 		Format: BackupIndexFormat, NetworkID: "current", OwnerIndexerID: 1,
-		Name: "20261015T031700Z-full", SnapshotID: m.SnapshotID, Entry: m.TrackFrontiers[1],
+		Name: "20261015T031700Z-full", Kind: BackupFull, ChainLength: 1, SnapshotID: m.SnapshotID, Entry: m.TrackFrontiers[1],
 		Tables: []BackupIndexTable{{PhysicalTable: "db__t"}},
 	}
 	for _, tc := range []struct {

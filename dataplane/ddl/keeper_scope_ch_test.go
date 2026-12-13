@@ -38,12 +38,12 @@ func strandReplicaAt(t *testing.T, replicaConn clickhouse.Conn, p Pinned, sch pa
 		t.Fatal(err)
 	}
 	unsafe.Database = p.UnsafeDB + "_" + label
-	if err := replicaConn.Exec(ctx, "CREATE DATABASE IF NOT EXISTS "+quoteIdent(unsafe.Database)); err != nil {
+	if err := replicaConn.Exec(ctx, "CREATE DATABASE IF NOT EXISTS "+QuoteIdent(unsafe.Database)); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
 		ctx := context.Background()
-		_ = replicaConn.Exec(ctx, "DROP DATABASE IF EXISTS "+quoteIdent(unsafe.Database)+" SYNC")
+		_ = replicaConn.Exec(ctx, "DROP DATABASE IF EXISTS "+QuoteIdent(unsafe.Database)+" SYNC")
 		if replicas, err := keeperChildren(ctx, replicaConn, unsafe.ZooKeeperPath+"/replicas"); err == nil && slices.Contains(replicas, p.NodeID) {
 			_ = dropReplicaAtPath(ctx, replicaConn, unsafe.ZooKeeperPath, p.NodeID)
 		}
@@ -51,7 +51,7 @@ func strandReplicaAt(t *testing.T, replicaConn clickhouse.Conn, p Pinned, sch pa
 	if err := replicaConn.Exec(ctx, unsafe.SQL()); err != nil {
 		t.Fatal(err)
 	}
-	if err := replicaConn.Exec(ctx, fmt.Sprintf("DETACH TABLE %s.%s", quoteIdent(unsafe.Database), quoteIdent(unsafe.Table))); err != nil {
+	if err := replicaConn.Exec(ctx, fmt.Sprintf("DETACH TABLE %s.%s", QuoteIdent(unsafe.Database), QuoteIdent(unsafe.Table))); err != nil {
 		t.Fatal(err)
 	}
 }

@@ -1,6 +1,7 @@
 package objstore
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/housegate/housegate/pkg/lthash"
@@ -125,5 +126,14 @@ func TestBackupErrorTextLosesItsStackTrace(t *testing.T) {
 	}
 	if got := firstLine("one line\nsecond line"); got != "one line" {
 		t.Errorf("got %q", got)
+	}
+}
+
+func TestRestoreSQLQuotesEachIdentifier(t *testing.T) {
+	scratch := Scratch{Database: "s\\`d", Table: "t.`end\\"}
+	got := RestoreSQL(testBucket(t), 1, "base", "d__a\\`b", "", scratch, Credentials{})
+	want := "RESTORE TABLE hg_safe.`d__a\\\\``b` AS `s\\\\``d`.`t.``end\\\\` FROM S3("
+	if !strings.HasPrefix(got, want) {
+		t.Fatalf("statement %q, want prefix %q", got, want)
 	}
 }

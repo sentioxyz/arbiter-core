@@ -17,8 +17,8 @@ const (
 	// OutcomeDoubled: a retried pull inserted the expected rows twice; retry
 	// once from a clean scratch.
 	OutcomeDoubled Outcome = "doubled"
-	// OutcomeForeign: anything else. Nothing is dropped: the scratch is kept
-	// for forensics and the table is quarantined locally.
+	// OutcomeForeign: anything else. No part can be installed. The caller
+	// decides whether to discard the scratch or quarantine based on source.
 	OutcomeForeign Outcome = "foreign"
 )
 

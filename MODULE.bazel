@@ -8,7 +8,7 @@ bazel_dep(name = "rules_go", version = "0.62.0")
 bazel_dep(name = "gazelle", version = "0.52.2")
 bazel_dep(
     name = "housegate",
-    version = "0.29.0",
+    version = "0.37.1-0.20261213153055-32bb45cd51f0",
 )
 bazel_dep(name = "hermetic_cc_toolchain", version = "4.2.0")
 
@@ -17,8 +17,8 @@ bazel_dep(name = "hermetic_cc_toolchain", version = "4.2.0")
 # overrides from dependencies.
 git_override(
     module_name = "housegate",
-    # Resolved Housegate v0.29.0; source is pinned by the commit below.
-    commit = "18bb01ee0b3316b54a91be782fdd2964a87d965b",
+    # Resolved Housegate v0.37.1-0.20261213153055-32bb45cd51f0; source is pinned by the commit below.
+    commit = "32bb45cd51f08fd945d75e01ffbf6c4a563e8e82",
     remote = "https://github.com/housegate/housegate",
 )
 

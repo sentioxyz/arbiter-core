@@ -21,10 +21,10 @@ func TestRulesFeatureSpelling(t *testing.T) {
 
 // TestDataPlaneFeaturesOfThisBinary pins that the housegate this module pins
 // replays every rules-v2 type and parses every rules-v3 partition key, so
-// every SNode and verifier built from it advertises both features.
+// every SNode and verifier built from it advertises all three features.
 func TestDataPlaneFeaturesOfThisBinary(t *testing.T) {
-	if got := DataPlaneFeatures(); !slices.Equal(got, []string{"table_admission_rules_v2", "table_admission_rules_v3"}) {
-		t.Fatalf("DataPlaneFeatures() = %v, want [table_admission_rules_v2 table_admission_rules_v3]", got)
+	if got := DataPlaneFeatures(); !slices.Equal(got, []string{"table_admission_rules_v2", "table_admission_rules_v3", "table_admission_rules_v4"}) {
+		t.Fatalf("DataPlaneFeatures() = %v, want [table_admission_rules_v2 table_admission_rules_v3 table_admission_rules_v4]", got)
 	}
 }
 
@@ -34,7 +34,7 @@ func TestDataPlaneFeaturesOfThisBinary(t *testing.T) {
 func TestDataPlaneFeaturesFollowTheProfile(t *testing.T) {
 	all := func(string) bool { return true }
 	allKeys := func(payloadexec.TableSchema) bool { return true }
-	if got := dataPlaneFeatures(all, allKeys); !slices.Equal(got, []string{"table_admission_rules_v2", "table_admission_rules_v3"}) {
+	if got := dataPlaneFeatures(all, allKeys); !slices.Equal(got, []string{"table_admission_rules_v2", "table_admission_rules_v3", "table_admission_rules_v4"}) {
 		t.Fatalf("full profile: %v", got)
 	}
 	for _, missing := range []string{"Date32", "Nullable(UInt256)", "LowCardinality(String)", "String"} {
@@ -46,7 +46,7 @@ func TestDataPlaneFeaturesFollowTheProfile(t *testing.T) {
 	if got := dataPlaneFeatures(columnTypeAdmittedV1, allKeys); len(got) != 0 {
 		t.Fatalf("v1-only profile: %v, want none", got)
 	}
-	// A housegate whose parser lacks one v3 key shape withholds v3 only.
+	// A housegate whose parser lacks one v3 key shape withholds v3 and v4.
 	for _, missing := range []string{"toMonday(c)", "intDiv(c, 18446744073709551615)", "c"} {
 		got := dataPlaneFeatures(all, func(s payloadexec.TableSchema) bool { return s.PartitionBy != missing })
 		if !slices.Equal(got, []string{"table_admission_rules_v2"}) {

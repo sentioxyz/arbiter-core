@@ -10,6 +10,7 @@ import (
 	"github.com/housegate/housegate/pkg/replay/payloadexec"
 
 	"github.com/sentioxyz/arbiter-core"
+	"github.com/sentioxyz/arbiter-core/dataplane/ddl"
 )
 
 // The hg_safe side of zero-row parts (arbiter-core#88). ClickHouse 26.8's
@@ -38,14 +39,13 @@ func TestSNodeSafePartitionPartsIgnoreEmptyCoveringParts(t *testing.T) {
 func TestSNodeSafeMappingsLeaveEmptyCoveringPartsOutOfTheInventory(t *testing.T) {
 	r, c, _, schema := zeroPartsFixture(t)
 	table := CHTableName(schema.TableID)
-	safe := r.cfg.SafeDatabase + "." + table
 	post, err := r.partitionContentRoot(t.Context(), r.cfg.SafeDatabase, table, schema, "p_p0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	c.scanned = nil
 	cmd := arbiter.PromoteSafePartition{TableID: schema.TableID, PartitionID: "p_p0", PromotionSeq: 1}
-	got, err := r.safeMappings(t.Context(), safe, table, schema, cmd, post)
+	got, err := r.safeMappings(t.Context(), table, schema, cmd, post)
 	if err != nil {
 		t.Fatalf("safeMappings with an active empty covering part: %v", err)
 	}
@@ -78,7 +78,7 @@ func TestSNodePublishShadow(t *testing.T) {
 	t.Run("a shadow with parts is published with REPLACE PARTITION", func(t *testing.T) {
 		r, c, _, schema := zeroPartsFixture(t)
 		table := CHTableName(schema.TableID)
-		safe, promote := r.cfg.SafeDatabase+"."+table, r.cfg.PromoteDatabase+"."+table
+		safe, promote := ddl.QualifiedName(r.cfg.SafeDatabase, table), ddl.QualifiedName(r.cfg.PromoteDatabase, table)
 		if err := r.publishShadow(t.Context(), schema, table, safe, promote, "p_p0", "'p0'", []shadowPart{{Name: "p0_77_77_0"}}); err != nil {
 			t.Fatal(err)
 		}
@@ -92,11 +92,11 @@ func TestSNodePublishShadow(t *testing.T) {
 		// parts (code 36); 25.8 and 26.3 cleared the destination.
 		r, c, _, schema := zeroPartsFixture(t)
 		table := CHTableName(schema.TableID)
-		safe, promote := r.cfg.SafeDatabase+"."+table, r.cfg.PromoteDatabase+"."+table
+		safe, promote := ddl.QualifiedName(r.cfg.SafeDatabase, table), ddl.QualifiedName(r.cfg.PromoteDatabase, table)
 		if err := r.publishShadow(t.Context(), schema, table, safe, promote, "p_p0", "'p0'", nil); err != nil {
 			t.Fatal(err)
 		}
-		if len(c.dropped) != 1 || !strings.Contains(c.dropped[0], "DROP PARTITION 'p0'") || !strings.Contains(c.dropped[0], r.cfg.SafeDatabase+".") {
+		if len(c.dropped) != 1 || !strings.Contains(c.dropped[0], "DROP PARTITION 'p0'") || !strings.Contains(c.dropped[0], safe) {
 			t.Fatalf("statements %v, want one DROP PARTITION of the safe table and no REPLACE", c.dropped)
 		}
 	})
@@ -117,7 +117,7 @@ func TestPromotion_EmptyShadowClearsTheSafePartitionOnEveryServer(t *testing.T) 
 	role, _ := newIntakeHarness(t, conn, cfg)
 	createSNodeTables(t, conn, role.cfg, schema)
 	table := CHTableName(schema.TableID)
-	safe, promote := role.cfg.SafeDatabase+"."+table, role.cfg.PromoteDatabase+"."+table
+	safe, promote := ddl.QualifiedName(role.cfg.SafeDatabase, table), ddl.QualifiedName(role.cfg.PromoteDatabase, table)
 	mustExecIntake(t, conn, "INSERT INTO "+safe+" (p, v) VALUES ('p0', 1), ('p1', 2)")
 	partition, err := quotePartition(schema, "p_p0")
 	if err != nil {
@@ -138,5 +138,24 @@ func TestPromotion_EmptyShadowClearsTheSafePartitionOnEveryServer(t *testing.T) 
 		if len(parts) != want {
 			t.Fatalf("safe partition %s holds %d parts with rows, want %d", id, len(parts), want)
 		}
+	}
+}
+
+func TestSNodeQuotesPhysicalNamesInAuditAndDrop(t *testing.T) {
+	r, c, _, schema := zeroPartsFixture(t)
+	r.cfg.SafeDatabase = "safe-db"
+	table := "a.b\\` c"
+	if err := r.loadSafeTable(t.Context(), table); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.dropPartitionIfPresent(t.Context(), r.cfg.SafeDatabase, table, schema, "p_p0", "'p0'"); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"SELECT 1 FROM `safe-db`.`a.b\\\\`` c` LIMIT 0",
+		"ALTER TABLE `safe-db`.`a.b\\\\`` c` DROP PARTITION 'p0'",
+	}
+	if !slices.Equal(c.dropped, want) {
+		t.Fatalf("statements %q, want %q", c.dropped, want)
 	}
 }

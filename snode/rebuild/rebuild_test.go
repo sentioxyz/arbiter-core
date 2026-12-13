@@ -265,3 +265,20 @@ func TestDropScratchesRefusesATruncatedInventoryBeforeDropping(t *testing.T) {
 		t.Fatalf("err=%v, drops=%d; want inventory error before any DROP", err, c.drops)
 	}
 }
+
+func TestRebuildChecksKeeperSegmentsBeforeFencing(t *testing.T) {
+	cfg := unitConfig(t)
+	cfg.GenesisTables = []payloadexec.TableSchema{{TableID: "db.t"}, {TableID: "db.u/v"}}
+	in := Inputs{Registry: wire.TableRegistrySnapshot{QuarantinedIndexers: []uint64{cfg.IndexerID}}}
+	for i, id := range []string{"t", "u/v"} {
+		in.Registry.Incarnations = append(in.Registry.Incarnations, wire.TableIncarnation{
+			Seq: uint64(i + 1), DatabaseID: "db", TableID: id, Origin: wire.TableOriginGenesis,
+			Status: wire.TableStatusActive, OwnerIndexerID: &cfg.IndexerID,
+		})
+	}
+	for _, cfg.DryRun = range []bool{true, false} {
+		if _, err := Rebuild(t.Context(), cfg, untouchedConn{t: t}, in, nil); err == nil || !strings.Contains(err.Error(), "invalid Keeper path segment") {
+			t.Fatalf("dry run %v: got %v", cfg.DryRun, err)
+		}
+	}
+}

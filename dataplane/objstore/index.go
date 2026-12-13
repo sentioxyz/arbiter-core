@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"sort"
+	"strings"
 
 	clickhouse "github.com/ClickHouse/clickhouse-go/v2"
 
@@ -24,11 +25,9 @@ type BackupIndex struct {
 	OwnerIndexerID uint64     `json:"owner_indexer_id"`
 	Name           string     `json:"name"`
 	Kind           BackupKind `json:"kind"`
-	// Base names the backup an incremental backup is based on: the
-	// previous link of its chain for a backup taken with a static key pair,
-	// the chain's full backup for one taken with a session token (a
-	// differential backup, NextDifferentialBackup), so that a restore finds
-	// its only base from this index alone.
+	// Base is the chain's full backup for a differential. Older static
+	// backups may point to a previous incremental link instead; those
+	// chains remain readable by their owner, never by a peer.
 	Base        string `json:"base,omitempty"`
 	ChainLength uint32 `json:"chain_length"`
 	// StartedAt and FinishedAt are RFC 3339 UTC.
@@ -88,6 +87,16 @@ func decodeIndex(file string, owner uint64, blob []byte) (BackupIndex, error) {
 	}
 	if err == nil {
 		err = checkBackupName(idx.Name)
+	}
+	if err == nil {
+		switch {
+		case idx.Kind == BackupFull && strings.HasSuffix(idx.Name, "-full") && idx.Base == "":
+		case idx.Kind == BackupIncremental && strings.HasSuffix(idx.Name, "-incr") &&
+			checkBackupName(idx.Base) == nil && idx.Base < idx.Name &&
+			(strings.HasSuffix(idx.Base, "-full") || idx.ChainLength >= 3):
+		default:
+			err = errors.New("invalid backup kind or base")
+		}
 	}
 	if err != nil {
 		return BackupIndex{}, fmt.Errorf("objstore: index %s is not a %s object: %v", file, BackupIndexFormat, err)

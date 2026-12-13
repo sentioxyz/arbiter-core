@@ -46,7 +46,7 @@ func TestBackupIndexJSONFieldNames(t *testing.T) {
 
 func TestDecodeIndexRefusesAnythingButItsOwnObject(t *testing.T) {
 	// Given
-	good := `{"format":"si-backup-index-v1","network_id":"n","owner_indexer_id":1,"name":"20261016T034700Z-incr","kind":"incr","chain_length":2,"started_at":"","finished_at":"","snapshot_id":"","entry":{"indexer_id":1,"safe_block_seq":0,"applied_promotion_seq":0},"tables":[]}`
+	good := `{"format":"si-backup-index-v1","network_id":"n","owner_indexer_id":1,"name":"20261016T034700Z-incr","kind":"incr","base":"20261015T034700Z-full","chain_length":2,"started_at":"","finished_at":"","snapshot_id":"","entry":{"indexer_id":1,"safe_block_seq":0,"applied_promotion_seq":0},"tables":[]}`
 	file := "20261016T034700Z-incr.index.json"
 	for _, c := range []struct {
 		name, file, blob string

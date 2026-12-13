@@ -13,6 +13,7 @@ import (
 	"google.golang.org/grpc"
 
 	"github.com/sentioxyz/arbiter-core"
+	"github.com/sentioxyz/arbiter-core/dataplane/ddl"
 	"github.com/sentioxyz/arbiter-core/wire"
 )
 
@@ -49,8 +50,8 @@ func (r *Role) handleCleanup(ctx context.Context, m *pb.UnsafeCleanup, jws strin
 		if p.PartName == "" {
 			return fmt.Errorf("cleanup part for %s/%s has empty part_name", p.TableID, p.PartitionID)
 		}
-		err := r.exec(ctx, fmt.Sprintf("ALTER TABLE %s.%s DROP PART '%s'",
-			r.cfg.UnsafeDatabase, table, escapeSQLString(p.PartName)))
+		err := r.exec(ctx, fmt.Sprintf("ALTER TABLE %s DROP PART '%s'",
+			ddl.QualifiedName(r.cfg.UnsafeDatabase, table), escapeSQLString(p.PartName)))
 		if err != nil && !isCleanupGoneErr(err) {
 			return fmt.Errorf("drop part %s: %w", p.PartName, err)
 		}

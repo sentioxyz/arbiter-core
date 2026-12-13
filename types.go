@@ -49,6 +49,20 @@ func StatementIDString(clientAccount string, clientSeq uint64, clientNonce strin
 // ClientLaneHexLen is the length of a client lane id: 8 random bytes in hex.
 const ClientLaneHexLen = 16
 
+// ValidClientNonce checks the wire grammar before constructing a flat ID.
+// A colon would let a legacy nonce absorb a lane and shift the signed fields.
+func ValidClientNonce(nonce string) bool {
+	if len(nonce) == 0 || len(nonce) > 128 {
+		return false
+	}
+	for i := 0; i < len(nonce); i++ {
+		if nonce[i] < 0x21 || nonce[i] > 0x7e || nonce[i] == ':' {
+			return false
+		}
+	}
+	return true
+}
+
 // ValidClientLane reports whether lane is exactly 16 lowercase hex characters.
 func ValidClientLane(lane string) bool {
 	if len(lane) != ClientLaneHexLen {

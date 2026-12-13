@@ -30,8 +30,8 @@ type TableIntent struct {
 	// system.tables.partition_key: "" for unpartitioned, a bare column name,
 	// or an admitted partition expression (it contains a parenthesis).
 	PartitionKey string
-	SortingKey    []string
-	Settings      []PinnedSetting
+	SortingKey   []string
+	Settings     []PinnedSetting
 	// Comment marks the tables of one chain-origin registry incarnation
 	// (IncarnationComment). Genesis tables carry none.
 	Comment string
@@ -40,13 +40,13 @@ type TableIntent struct {
 // SQL renders the CREATE TABLE IF NOT EXISTS statement for the intent.
 func (t TableIntent) SQL() string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "CREATE TABLE IF NOT EXISTS %s.%s (\n", quoteIdent(t.Database), quoteIdent(t.Table))
+	fmt.Fprintf(&b, "CREATE TABLE IF NOT EXISTS %s.%s (\n", QuoteIdent(t.Database), QuoteIdent(t.Table))
 	for i, c := range t.Columns {
 		sep := ","
 		if i == len(t.Columns)-1 {
 			sep = ""
 		}
-		fmt.Fprintf(&b, "    %s %s%s\n", quoteIdent(c.Name), c.Type, sep)
+		fmt.Fprintf(&b, "    %s %s%s\n", QuoteIdent(c.Name), c.Type, sep)
 	}
 	b.WriteString(") ENGINE = " + t.Engine)
 	if t.Engine == EngineReplicatedMergeTree {
@@ -58,7 +58,7 @@ func (t TableIntent) SQL() string {
 	}
 	keys := make([]string, 0, len(t.SortingKey))
 	for _, k := range t.SortingKey {
-		keys = append(keys, quoteIdent(k))
+		keys = append(keys, QuoteIdent(k))
 	}
 	fmt.Fprintf(&b, "ORDER BY (%s)\n", strings.Join(keys, ", "))
 	settings := make([]string, 0, len(t.Settings))
@@ -73,10 +73,13 @@ func (t TableIntent) SQL() string {
 }
 
 // Intents derives the hg_unsafe, hg_safe and hg_promote intents for one
-// declared schema. Validation order is frozen: partition freeze (callers may
-// skip such a declaration), then the reserved row-id column, then the column
-// types. Every check runs before any caller can issue DDL.
+// declared schema. Require a safe Keeper segment before checking the
+// partition freeze (callers may skip a partition freeze violation), then
+// the reserved row-id column and the column types, all before DDL.
 func Intents(p Pinned, t payloadexec.TableSchema) (TableIntent, TableIntent, TableIntent, error) {
+	if err := validateKeeperTableID(t.TableID); err != nil {
+		return TableIntent{}, TableIntent{}, TableIntent{}, err
+	}
 	if err := validatePartitionFreeze(t); err != nil {
 		return TableIntent{}, TableIntent{}, TableIntent{}, fmt.Errorf("table %s: %w", t.TableID, err)
 	}
@@ -166,5 +169,5 @@ func partitionKeySQL(key string) string {
 	if isPartitionExpression(key) {
 		return key
 	}
-	return quoteIdent(key)
+	return QuoteIdent(key)
 }

@@ -2,6 +2,7 @@ package authority
 
 import (
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -224,5 +225,65 @@ func TestAuthorizeInContextAndTokenEpoch(t *testing.T) {
 	}
 	if _, err := v.AuthorizePromotionInContext(cmd, ctok, ctx); err == nil {
 		t.Fatal("cleanup token authorized a promotion")
+	}
+}
+
+func TestAuthorityChainAuthenticatedHistory(t *testing.T) {
+	a, b, c := chainSigner(t), chainSigner(t), chainSigner(t)
+	history := []SignedConsensusUpdate{rotation(t, a, 7, b), rotation(t, b, 8, c)}
+	chain, err := newChain(t, 7, a).Extend(7, history)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.Marshal(chain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var restored AuthorityChain
+	if err := json.Unmarshal(data, &restored); err != nil {
+		t.Fatal(err)
+	}
+	if err := restored.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	other := rotation(t, b, 8, a)
+	other.Update.NetworkID = "other"
+	other.AuthorityJWS, err = b.SignConsensusParamsUpdateAt(other.Update, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unsigned := rotation(t, b, 8, a)
+	unsigned.AuthorityJWS = ""
+	missing := history[1]
+	missing.AuthorityJWS = ""
+	for name, candidate := range map[string]SignedConsensusUpdate{
+		"unsigned": unsigned, "unsigned matching hash": missing,
+		"wrong network": other, "current key": rotation(t, c, 8, a),
+		"anchor key": rotation(t, a, 8, a),
+	} {
+		got, err := restored.Extend(8, []SignedConsensusUpdate{candidate})
+		if err == nil || errors.Is(err, ErrAuthorityFork) || got.Epoch != chain.Epoch {
+			t.Fatalf("%s: chain %v, err %v", name, got, err)
+		}
+	}
+	fork := rotation(t, b, 8, a)
+	if _, err := restored.Extend(8, []SignedConsensusUpdate{fork}); !errors.Is(err, ErrAuthorityFork) {
+		t.Fatalf("historical signer: %v", err)
+	}
+	// Chains persisted before policies were recorded must replay an
+	// authenticated prefix to recover the policy for a disputed epoch.
+	restored.PriorPolicies = nil
+	if err := restored.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := restored.Extend(8, []SignedConsensusUpdate{fork}); err == nil || errors.Is(err, ErrAuthorityFork) {
+		t.Fatalf("unavailable historical policy: %v", err)
+	}
+	if _, err := restored.Extend(7, []SignedConsensusUpdate{history[0], fork}); !errors.Is(err, ErrAuthorityFork) {
+		t.Fatalf("legacy fork: %v", err)
+	}
+	rebuilt, err := restored.Extend(7, history)
+	if err != nil || len(rebuilt.PriorPolicies) != 2 {
+		t.Fatalf("legacy replay: %+v, %v", rebuilt, err)
 	}
 }

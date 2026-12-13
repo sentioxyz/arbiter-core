@@ -7,6 +7,7 @@ go_library(
         "rules_v1.go",
         "rules_v2.go",
         "rules_v3.go",
+        "rules_v4.go",
     ],
     importpath = "github.com/sentioxyz/arbiter-core/tableadmission",
     visibility = ["//visibility:public"],
@@ -23,6 +24,7 @@ go_test(
         "rules_v1_test.go",
         "rules_v2_test.go",
         "rules_v3_test.go",
+        "rules_v4_test.go",
     ],
     embed = [":tableadmission"],
     deps = [

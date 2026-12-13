@@ -22,7 +22,11 @@ func TestNormalizeConsensusParamsUpdateTableAdmissionRulesVersion(t *testing.T) 
 	if got, err := NormalizeConsensusParamsUpdate(u); err != nil || got.TableAdmissionRulesVersion != 3 {
 		t.Fatalf("v3 with the registry: %v, version %d", err, got.TableAdmissionRulesVersion)
 	}
-	for _, bad := range []uint32{1, 4, 0xffffffff} {
+	u.TableAdmissionRulesVersion = 4
+	if got, err := NormalizeConsensusParamsUpdate(u); err != nil || got.TableAdmissionRulesVersion != 4 {
+		t.Fatalf("v4 with the registry: %v, version %d", err, got.TableAdmissionRulesVersion)
+	}
+	for _, bad := range []uint32{1, 5, 0xffffffff} {
 		u.TableAdmissionRulesVersion = bad
 		if _, err := NormalizeConsensusParamsUpdate(u); err == nil || !strings.Contains(err.Error(), "table_admission_rules_version") {
 			t.Fatalf("version %d: err = %v", bad, err)

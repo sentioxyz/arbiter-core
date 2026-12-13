@@ -69,7 +69,7 @@ func TestEnsureProtocolTables_CreatesAndVerifiesPromoteTable(t *testing.T) {
 	p := testPinned(t)
 	dropDatabasesSync(t, conn, p)
 	for _, database := range []string{p.UnsafeDB, p.SafeDB, p.PromoteDB} {
-		if err := conn.Exec(ctx, "DROP DATABASE IF EXISTS "+quoteIdent(database)+" SYNC"); err != nil {
+		if err := conn.Exec(ctx, "DROP DATABASE IF EXISTS "+QuoteIdent(database)+" SYNC"); err != nil {
 			t.Fatalf("establish clean database precondition for %s: %v", database, err)
 		}
 	}
@@ -137,7 +137,7 @@ func TestEnsureProtocolTables_RejectsBadColumnTypeBeforeCreatingAnything(t *test
 	dropDatabasesSync(t, conn, p)
 	protocolDatabases := []string{p.UnsafeDB, p.SafeDB, p.PromoteDB}
 	for _, database := range protocolDatabases {
-		if err := conn.Exec(ctx, "DROP DATABASE IF EXISTS "+quoteIdent(database)+" SYNC"); err != nil {
+		if err := conn.Exec(ctx, "DROP DATABASE IF EXISTS "+QuoteIdent(database)+" SYNC"); err != nil {
 			t.Fatalf("establish clean database precondition for %s: %v", database, err)
 		}
 	}

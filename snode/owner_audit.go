@@ -19,6 +19,7 @@ import (
 	"github.com/sentioxyz/arbiter-core"
 	"github.com/sentioxyz/arbiter-core/dataplane"
 	"github.com/sentioxyz/arbiter-core/dataplane/chrestart"
+	"github.com/sentioxyz/arbiter-core/dataplane/ddl"
 	"github.com/sentioxyz/arbiter-core/wire"
 )
 
@@ -458,7 +459,7 @@ func (r *Role) auditPartitionLocked(ctx context.Context, trigger string, sch pay
 // clean result keeps it unclean, and nothing is dropped twice.
 func (r *Role) dropResurrectedTwins(ctx context.Context, trigger string, sch payloadexec.TableSchema, table string, k partitionKey, ref ownerAuditReference, plan ownerAuditPlan) (ownerAuditPlan, error) {
 	for _, name := range plan.Drop {
-		if err := r.exec(ctx, fmt.Sprintf("ALTER TABLE %s.%s DROP PART '%s'", r.cfg.SafeDatabase, table, escapeSQLString(name))); err != nil {
+		if err := r.exec(ctx, fmt.Sprintf("ALTER TABLE %s DROP PART '%s'", ddl.QualifiedName(r.cfg.SafeDatabase, table), escapeSQLString(name))); err != nil {
 			return ownerAuditPlan{}, fmt.Errorf("drop resurrected hg_safe twin %s of %s/%s: %w", name, k.Table, k.Partition, err)
 		}
 		r.audit.countDropped()
@@ -528,7 +529,7 @@ func (r *Role) ownerAuditFSM(ctx context.Context, tableID, partitionID string) (
 // missing; a query on the table waits for its load. A table or database that
 // does not exist yet has no parts.
 func (r *Role) loadSafeTable(ctx context.Context, table string) error {
-	err := r.d.Conn.Exec(ctx, fmt.Sprintf("SELECT 1 FROM %s.%s LIMIT 0", r.cfg.SafeDatabase, table))
+	err := r.d.Conn.Exec(ctx, fmt.Sprintf("SELECT 1 FROM %s LIMIT 0", ddl.QualifiedName(r.cfg.SafeDatabase, table)))
 	var exception *clickhouseproto.Exception
 	if err == nil || (errors.As(err, &exception) && (exception.Code == int32(chproto.ErrUnknownTable) || exception.Code == int32(chproto.ErrUnknownDatabase))) {
 		return nil

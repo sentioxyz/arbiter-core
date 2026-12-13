@@ -6,7 +6,7 @@ require (
 	github.com/ClickHouse/clickhouse-go/v2 v2.51.0
 	github.com/ethereum/go-ethereum v1.17.2
 	github.com/prometheus/client_golang v1.23.2
-	github.com/sentioxyz/arbiter-proto v0.17.11
+	github.com/sentioxyz/arbiter-proto v0.17.12-0.20261213152730-62f04019a8cf
 	google.golang.org/grpc v1.83.2
 	google.golang.org/protobuf v1.36.11
 )
@@ -20,7 +20,7 @@ require (
 	github.com/bytedance/sonic/loader v0.5.1 // indirect
 	github.com/cloudwego/base64x v0.1.6 // indirect
 	github.com/ebitengine/purego v0.10.1 // indirect
-	github.com/housegate/rewriter-go v0.23.5 // indirect
+	github.com/housegate/rewriter-go v0.25.0 // indirect
 	github.com/housegate/rewriter-proto v0.4.0 // indirect
 	github.com/munnerz/goautoneg v0.0.0-20191010083416-a7dc8b61c822 // indirect
 	github.com/prometheus/client_model v0.6.2 // indirect
@@ -43,7 +43,7 @@ require (
 	github.com/go-faster/errors v0.8.0 // indirect
 	github.com/google/uuid v1.6.0
 	github.com/holiman/uint256 v1.3.2 // indirect
-	github.com/housegate/housegate v0.29.0
+	github.com/housegate/housegate v0.37.1-0.20261213153055-32bb45cd51f0
 	github.com/klauspost/compress v1.20.4 // indirect
 	github.com/klauspost/cpuid/v2 v2.2.9 // indirect
 	github.com/paulmach/orb v0.14.0 // indirect

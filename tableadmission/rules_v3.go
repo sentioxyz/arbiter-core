@@ -162,12 +162,14 @@ func partitionByAdmittedV3(schema declaredSchemaV1) bool {
 // AdmitDeclaredSchemaV3 applies the frozen schema half of admission rules v3:
 // v2 with the v3 partition rule.
 func AdmitDeclaredSchemaV3(networkID, key, hash, schemaJSON string) *Refusal {
-	return admitDeclaredSchemaV2With(networkID, key, hash, schemaJSON, func(schema declaredSchemaV1) *Refusal {
-		if partitionByAdmittedV3(schema) {
-			return nil
-		}
-		return &Refusal{RefusedPartitionFreeze, fmt.Sprintf("partition_by %+q is not a partition key admitted by admission rules v3", schema.PartitionBy)}
-	})
+	return admitDeclaredSchemaV2With(networkID, key, hash, schemaJSON, partitionRefusalV3)
+}
+
+func partitionRefusalV3(schema declaredSchemaV1) *Refusal {
+	if partitionByAdmittedV3(schema) {
+		return nil
+	}
+	return &Refusal{RefusedPartitionFreeze, fmt.Sprintf("partition_by %+q is not a partition key admitted by admission rules v3", schema.PartitionBy)}
 }
 
 // admittedPartitionKeysV3 lists one schema per admitted partition-key shape of

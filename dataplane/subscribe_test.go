@@ -221,12 +221,15 @@ func TestRunPromotionSubscription_DeliversCommands(t *testing.T) {
 	if got != 7 {
 		t.Fatalf("promotion seq: got %d want 7", got)
 	}
+	gateway.mu.Lock()
+	defer gateway.mu.Unlock()
+	for _, hello := range gateway.promotionHellos {
+		if hello.GetSettle() {
+			t.Fatal("subscription advertised settle without explicit support")
+		}
+	}
 }
 
-// TestPromotionSubscriptionAdvertisesSettle: every SNode of this release
-// answers PromotionCommand.settle from its journal, so its hello always says
-// so (plan S3-D contract §34); the leader streams a settle only to a
-// subscription whose hello carried it.
 func TestPromotionSubscriptionAdvertisesSettle(t *testing.T) {
 	gateway := &fakeGateway{promotions: []*pb.PromotionCommand{promotionCommand(7)}}
 	cl, err := New(Config{Peers: []Peer{{ID: "n1", GRPCAddr: startGatewayPeer(t, gateway)}}})
@@ -237,7 +240,7 @@ func TestPromotionSubscriptionAdvertisesSettle(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	err = cl.RunPromotionSubscription(ctx, "snode-3", func(*pb.PromotionCommand) error {
+	err = cl.RunPromotionSubscriptionWithSettle(ctx, "snode-3", true, func(*pb.PromotionCommand) error {
 		cancel()
 		return nil
 	})

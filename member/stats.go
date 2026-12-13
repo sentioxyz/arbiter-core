@@ -16,7 +16,7 @@ import (
 // exports from it exists with zeros (contract §22.1, §22.3, §24.4).
 var (
 	installOutcomes = []install.Outcome{
-		install.OutcomeKept, install.OutcomeRenameRace, install.OutcomeSplit, install.OutcomeDoubled, install.OutcomeForeign,
+		install.OutcomeKept, install.OutcomeRenameRace, install.OutcomeSplit, install.OutcomeDoubled, install.OutcomeForeign, install.OutcomePeerForeign,
 		install.OutcomeMissed, install.OutcomeRefused, install.OutcomeUnreachable,
 	}
 	installSources = []string{sources.SourceOwnerPull, sources.SourcePeerUnsafePull, sources.SourceRestore}

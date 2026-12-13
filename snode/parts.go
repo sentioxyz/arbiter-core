@@ -55,7 +55,7 @@ func diffParts(before, after []partInfo) []partInfo {
 func (r *Role) scanPartRowIDs(ctx context.Context, table, partName string) ([]string, error) {
 	rows, err := r.d.Conn.Query(
 		ctx,
-		"SELECT _hg_row_id FROM "+r.cfg.UnsafeDatabase+"."+table+" WHERE _part = @part",
+		"SELECT _hg_row_id FROM "+ddl.QualifiedName(r.cfg.UnsafeDatabase, table)+" WHERE _part = @part",
 		clickhouse.Named("part", partName),
 	)
 	if err != nil {

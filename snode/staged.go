@@ -92,6 +92,9 @@ func (r *Role) PrepareLocalStatement(ctx context.Context, req PrepareRequest, pa
 	if err != nil {
 		return PreparedLocalResult{}, err
 	}
+	if !arbiter.ValidClientNonce(req.Envelope.StatementID.ClientNonce) {
+		return PreparedLocalResult{}, fmt.Errorf("invalid client_nonce: %w", ErrPayloadMismatchPreWrite)
+	}
 	flat := req.Envelope.StatementID.Flat()
 	rec, ok, err := r.journal.load(flat)
 	if err != nil {

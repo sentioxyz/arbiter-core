@@ -50,7 +50,7 @@ func RefusedCodes() []RefusedCode {
 	return []RefusedCode{
 		RefusedDottedID, RefusedPreviousIncarnationNotPurged, RefusedSchemaDecode, RefusedTableIDMismatch,
 		RefusedNoColumns, RefusedColumnName, RefusedReservedColumn, RefusedColumnType, RefusedNonCanonicalType,
-		RefusedPartitionFreeze, RefusedSchemaHashMismatch, RefusedPhysicalNameCollision,
+		RefusedPartitionFreeze, RefusedSchemaHashMismatch, RefusedPhysicalNameCollision, RefusedInvalidIdentifier,
 	}
 }
 
