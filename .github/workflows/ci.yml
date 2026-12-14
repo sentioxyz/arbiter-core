@@ -14,14 +14,11 @@ concurrency:
 
 jobs:
   test:
-    # arbiter-core is public, so untrusted fork PRs must never execute on a
-    # self-hosted runner with access to its persistent workspace and network.
-    if: >-
-      github.event_name != 'pull_request' ||
-      github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: [self-hosted]
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: bazelbuild/setup-bazelisk@v3
       - name: enforce public repository boundary
         run: bash scripts/check-public-boundary.sh
@@ -31,11 +28,7 @@ jobs:
         run: bazel test --build_tests_only --@rules_go//go/config:race //... --test_output=errors
 
   integration-clickhouse:
-    # Keep the same fork-safety boundary as the test job.
-    if: >-
-      github.event_name != 'pull_request' ||
-      github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: [self-hosted]
+    runs-on: ubuntu-24.04
     # Every ClickHouse server version a deployment may run. 26.8 prints a
     # parenthesized single-column key in system.tables where 25.8 and 26.3
     # do not (arbiter-core#86); a 25.8-only job hid that.
@@ -56,6 +49,8 @@ jobs:
       CH_PASSWORD: arbiter-core-ci
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: bazelbuild/setup-bazelisk@v3
       - name: start two ClickHouse nodes with shared Keeper
         run: |
@@ -152,13 +147,7 @@ jobs:
           docker network rm "${network}" >/dev/null 2>&1 || true
 
   clickhouse-mechanics:
-    # Keep the same fork-safety boundary as the test job. The suite restarts
-    # one of its servers, so it runs on its own pair, never on the
-    # integration-clickhouse servers.
-    if: >-
-      github.event_name != 'pull_request' ||
-      github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: [self-hosted]
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     # 26.3 is what devnet2 and testnet-v2 run; 26.8 is the next server.
     # REPLACE PARTITION's restart behaviour differs between them
@@ -175,6 +164,8 @@ jobs:
       ARBITER_CI_LANE: ch${{ matrix.ch_version }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: bazelbuild/setup-bazelisk@v3
       - name: ClickHouse mechanics on upstream ${{ matrix.ch_version }}
         run: bash scripts/ci/clickhouse-mechanics.sh ${{ matrix.ch_image }} ${{ matrix.ch_version }}
@@ -183,13 +174,7 @@ jobs:
         run: bash scripts/ci/clickhouse-mechanics.sh --cleanup
 
   member-confinement:
-    # Keep the same fork-safety boundary as the test job. The suite runs on
-    # its own fenced server, peer and MinIO, never on the
-    # integration-clickhouse servers.
-    if: >-
-      github.event_name != 'pull_request' ||
-      github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: [self-hosted]
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -203,6 +188,8 @@ jobs:
       ARBITER_CI_LANE: ch${{ matrix.ch_version }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: bazelbuild/setup-bazelisk@v3
       - name: member confinement on upstream ${{ matrix.ch_version }}
         run: bash scripts/ci/clickhouse-member-confinement.sh ${{ matrix.ch_image }} ${{ matrix.ch_version }}
