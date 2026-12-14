@@ -12,7 +12,7 @@ concurrency:
 jobs:
   release:
     name: validate, tag, and release
-    runs-on: [self-hosted]
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
       contents: write
