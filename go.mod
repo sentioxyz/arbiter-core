@@ -6,7 +6,7 @@ require (
 	github.com/ClickHouse/clickhouse-go/v2 v2.51.0
 	github.com/ethereum/go-ethereum v1.17.2
 	github.com/prometheus/client_golang v1.23.2
-	github.com/sentioxyz/arbiter-proto v0.17.12-0.20261213152730-62f04019a8cf
+	github.com/sentioxyz/arbiter-proto v0.17.12-0.20261214022302-f2bd8d6896da
 	google.golang.org/grpc v1.83.2
 	google.golang.org/protobuf v1.36.11
 )
@@ -43,7 +43,7 @@ require (
 	github.com/go-faster/errors v0.8.0 // indirect
 	github.com/google/uuid v1.6.0
 	github.com/holiman/uint256 v1.3.2 // indirect
-	github.com/housegate/housegate v0.37.1-0.20261214015503-b6a23b710d4b
+	github.com/housegate/housegate v0.37.1-0.20261214022307-976c352d1c03
 	github.com/klauspost/compress v1.20.4 // indirect
 	github.com/klauspost/cpuid/v2 v2.2.9 // indirect
 	github.com/paulmach/orb v0.14.0 // indirect
