@@ -5,6 +5,7 @@ import (
 	"encoding/xml"
 	"errors"
 	"io"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -142,9 +143,14 @@ func (e Endpoint) validateDescriptor(blob string, owner uint64, base string) err
 	}
 }
 
+// Older ClickHouse writers included a static key pair after the base URL.
+// Recognize exactly two quoted literals without extracting them. RESTORE
+// must always use the local endpoint, never credentials from the descriptor.
+var legacyBaseKeys = regexp.MustCompile(`^(, '([^'\\[:cntrl:]]|\\['\\])+'){2}\)$`)
+
 func (e Endpoint) matchesBase(value string, owner uint64, base string) bool {
-	if value == "S3("+literal(e.bucket.BackupURL(owner, base))+")" {
-		return true
+	if tail, ok := strings.CutPrefix(value, "S3("+literal(e.bucket.BackupURL(owner, base))); ok {
+		return tail == ")" || legacyBaseKeys.MatchString(tail)
 	}
 	// A temporary collection is gone by restore time. It can only name
 	// the same owner-relative path; RestoreInto overrides the collection.
