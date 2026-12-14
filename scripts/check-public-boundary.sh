@@ -20,5 +20,5 @@ reject_matches() {
 reject_matches "Private control-plane imports are not allowed." \
   '"github\.com/sentioxyz/arbiter(/|")' '*.go'
 reject_matches "Cite internal designs by title and date only." \
-  'sentio-ws|internal-docs/|arbiter#[0-9]+|github\.com/sentioxyz/arbiter([/#?[:space:]]|$)' \
+  'sentio-ws|internal-docs/|arbiter#[0-9]+|sentioxyz/arbiter([^[:alnum:]_-]|$)' \
   ':(icase)*.md' ':(icase)*.mdx' ':(icase)*.rst'
