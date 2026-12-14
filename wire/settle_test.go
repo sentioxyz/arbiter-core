@@ -45,13 +45,15 @@ func TestSettleTrackRequestRoundTrip(t *testing.T) {
 	}
 }
 
-// TestSettlePromotionCommandPBSetsSettle: a settle-streamed promotion is the
-// ordinary promotion command with settle set and nothing else changed, so an
-// SNode that ignores the field would see exactly PromotionCommandPB's message.
 func TestSettlePromotionCommandPBSetsSettle(t *testing.T) {
 	p := arbiter.PromoteSafePartition{TableID: "db.t", PartitionID: "p_p0", PromotionSeq: 41, BaseSafeSnapshotID: "0xsnap",
 		BasePartitionRoot: "0xroot", CandidateParts: []arbiter.PartRef{{TableID: "db.t", PartitionID: "p_p0", PartRowLtHash: "0xaa", PartName: "p0_1_1_0"}}}
-	settle := SettlePromotionCommandPB(p, "h.p.s")
+	track := SettleTrack{IndexerID: 2, ExpectedGeneration: 3, PromotionSeqs: []uint64{41, 42}, AuthorityJWS: "gov"}
+	settle := SettlePromotionCommandPB(p, "h.p.s", track)
+	track.PromotionSeqs[0] = 0
+	if !proto.Equal(settle.GetSettleProof(), &pb.SettleTrackProof{IndexerId: 2, ExpectedGeneration: 3, PromotionSeqs: []uint64{41, 42}, AuthorityJws: "gov"}) {
+		t.Fatal("settle proof changed")
+	}
 	if !settle.GetSettle() {
 		t.Fatal("settle must be set")
 	}
@@ -60,6 +62,7 @@ func TestSettlePromotionCommandPBSetsSettle(t *testing.T) {
 		t.Fatal("PromotionCommandPB must leave settle unset")
 	}
 	settle.Settle = false
+	settle.SettleProof = nil
 	if !proto.Equal(settle, plain) {
 		t.Fatalf("SettlePromotionCommandPB differs from PromotionCommandPB beyond settle:\n%v\n%v", settle, plain)
 	}

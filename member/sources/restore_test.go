@@ -58,7 +58,10 @@ func TestRestoreConfigNeverPrintsItsKeys(t *testing.T) {
 	for _, conn := range []*fakeConn{
 		{rows: func(query string, _ []any) ([][]any, error) { return nil, echo(query) }},
 		{
-			rows: func(string, []any) ([][]any, error) {
+			rows: func(query string, _ []any) ([][]any, error) {
+				if strings.Contains(query, "/.backup'") {
+					return [][]any{{"<config><contents/></config>"}}, nil
+				}
 				return [][]any{{"20261015T000000Z-full.index.json", index}}, nil
 			},
 			exec: func(query string) error {
@@ -116,7 +119,10 @@ func (c *hungRestoreConn) Exec(ctx context.Context, query string, args ...any) e
 func TestRestoreHungRestoreEndsAtTheCallerDeadline(t *testing.T) {
 	index := `{"format":"si-backup-index-v1","owner_indexer_id":7,"name":"20261015T000000Z-full","kind":"full","chain_length":1,` +
 		`"tables":[{"physical_table":"dex__swaps","incarnation_seq":0,"parts":[{"name":"p_1_1_0","partition_id":"p_2026","phys_hash":"4adff322bb8fd41ea3d90f10b04424fb","rows":3}]}]}`
-	conn := &hungRestoreConn{fakeConn{rows: func(string, []any) ([][]any, error) {
+	conn := &hungRestoreConn{fakeConn{rows: func(query string, _ []any) ([][]any, error) {
+		if strings.Contains(query, "/.backup'") {
+			return [][]any{{"<config><contents/></config>"}}, nil
+		}
 		return [][]any{{"20261015T000000Z-full.index.json", index}}, nil
 	}}}
 	cfg := RestoreConfig{Endpoint: "http://si-minio:9000", Bucket: "si-replica", AccessKeyID: "AKIDHUNGRESTORE0001", Secret: "hung-restore-secret-0001"}
@@ -142,5 +148,53 @@ func TestRestoreHungRestoreEndsAtTheCallerDeadline(t *testing.T) {
 	drops := conn.matching("exec DROP TABLE IF EXISTS `hg_rstage`.`member-a_0011aabb_9_r`")
 	if len(drops) != 2 {
 		t.Fatalf("restore target drops = %q, want one before and one after the RESTORE", drops)
+	}
+}
+
+func TestRestoreRequiresTrustedTargetAndDescriptor(t *testing.T) {
+	cfg := RestoreConfig{Endpoint: "http://si-minio:9000", Bucket: "si-replica", AccessKeyID: "test-key", Secret: "test-secret"}
+	scratch := Scratch{Database: "hg_rstage", Table: "member_1"}
+	for _, tc := range []string{"create failed", "missing descriptor", "malformed descriptor", "unexpected base", "nested base", "valid"} {
+		t.Run(tc, func(t *testing.T) {
+			conn := indexOnlyConn()
+			normal := conn.rows
+			conn.rows = func(query string, args []any) ([][]any, error) {
+				switch {
+				case strings.Contains(query, ".index.json") && tc == "nested base":
+					idx := strings.Replace(credentialsIndex, "20261015T000000Z-full", "20261016T000000Z-incr", 1)
+					idx = strings.Replace(idx, `"kind":"full","chain_length":1`, `"kind":"incr","chain_length":2,"base":"20261015T000000Z-full"`, 1)
+					return [][]any{{"20261016T000000Z-incr.index.json", idx}}, nil
+				case strings.Contains(query, "-full/.backup'"):
+					switch tc {
+					case "missing descriptor":
+						return nil, nil
+					case "malformed descriptor":
+						return [][]any{{"<config>"}}, nil
+					case "unexpected base", "nested base":
+						return [][]any{{"<config><base_backup>S3('https://unexpected.invalid/')</base_backup><contents/></config>"}}, nil
+					}
+				}
+				return normal(query, args)
+			}
+			conn.exec = func(q string) error {
+				if tc == "create failed" && strings.HasPrefix(q, "CREATE TABLE ") {
+					return errors.New("no table")
+				}
+				return nil
+			}
+			res := NewRestore(conn, cfg, 7).Fetch(context.Background(), credentialsNeed(), pullSchema(), scratch)
+			restores := conn.matching("exec RESTORE ")
+			if tc != "valid" {
+				if res.Outcome != OutcomeRefused || len(restores) != 0 {
+					t.Fatalf("unexpected result %+v, statements %v", res, conn.all())
+				}
+				return
+			}
+			statements := strings.Join(conn.all(), "\n")
+			create := strings.Index(statements, "exec CREATE TABLE "+(Scratch{Database: scratch.Database, Table: scratch.Table + "_r"}).qualified()+" AS "+scratch.qualified())
+			if create < 0 || len(restores) != 1 || create > strings.Index(statements, restores[0]) || !strings.Contains(restores[0], "create_table = 'must-exist', base_backup = Null") {
+				t.Fatalf("expected pre-created restore target and pinned base: %s", statements)
+			}
+		})
 	}
 }

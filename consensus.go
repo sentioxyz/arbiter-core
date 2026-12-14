@@ -247,7 +247,8 @@ type ConsensusParamsUpdate struct {
 	// TableAdmissionRulesVersion is the table admission rules version every
 	// later AddTable is judged by (tableadmission.AdmitDeclaredSchema): 0
 	// means rules v1, the only rules before the field existed; 2 selects
-	// rules v2. Zero, and omitted from the canonical form so every earlier
+	// rules v2, 3 widens partition keys, and 4 restricts database and table
+	// identifiers. Zero, and omitted from the canonical form so every earlier
 	// digest is unchanged, until one authority-signed update raises it; it
 	// needs TableRegistry in the same update, and afterwards every update
 	// carries it and it is never lowered. authority.NormalizeConsensusParamsUpdate

@@ -174,12 +174,12 @@ func TestAdmitDeclaredSchemaSelectsByVersion(t *testing.T) {
 			t.Fatalf("param %d, UInt64 partition key: verdict %+v, want admitted=%v", param, got, admitted)
 		}
 	}
-	for param, valid := range map[uint32]bool{0: true, 1: false, 2: true, 3: true, 4: false} {
+	for param, valid := range map[uint32]bool{0: true, 1: false, 2: true, 3: true, 4: true, 5: false} {
 		if ValidRulesVersionParam(param) != valid {
 			t.Fatalf("ValidRulesVersionParam(%d) = %v", param, !valid)
 		}
 	}
-	if LatestRulesVersion != RulesV3 {
+	if LatestRulesVersion != RulesV4 {
 		t.Fatal("LatestRulesVersion moved without a new rules version")
 	}
 }

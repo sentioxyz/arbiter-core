@@ -35,8 +35,8 @@ const promoteDatabase = "hg_promote"
 
 // NewObjectStore is the ObjectStore of one backup taken by Plan S3-C1's
 // backup job (dataplane/objstore): it reads the backup's index through
-// objstore.ReadIndexes and restores with objstore.RestoreSQLAt into
-// hg_promote, the SNode's promote database. ref.Name names the backup; the
+// objstore.ReadIndexes and restores into the SNode's promote database
+// (hg_promote by default). ref.Name names the backup; the
 // index of that name must exist.
 func NewObjectStore(ctx context.Context, conn clickhouse.Conn, ref objstore.BackupRef) (ObjectStore, error) {
 	indexes, err := objstore.ReadIndexes(ctx, conn, ref.Bucket, ref.Owner, ref.Credentials)
@@ -45,6 +45,9 @@ func NewObjectStore(ctx context.Context, conn clickhouse.Conn, ref objstore.Back
 	}
 	for _, idx := range indexes {
 		if idx.Name == ref.Name {
+			if idx.Base != "" && !strings.HasSuffix(idx.Base, "-full") {
+				return nil, fmt.Errorf("rebuild: backup %s depends on an incremental backup", idx.Name)
+			}
 			return newIndexStore(ref, idx), nil
 		}
 	}
@@ -54,13 +57,21 @@ func NewObjectStore(ctx context.Context, conn clickhouse.Conn, ref objstore.Back
 // indexStore is NewObjectStore's ObjectStore: the parts of one backup index,
 // keyed by physical table and logical partition.
 type indexStore struct {
-	ref   objstore.BackupRef
-	parts map[string]map[string][]BackupPart
+	ref               objstore.BackupRef
+	parts             map[string]map[string][]BackupPart
+	safeDB, promoteDB string
+}
+
+// withPinned scopes the shared index to this rebuild's local databases.
+// The remote backup always uses hg_safe, even for a custom local name.
+func (s indexStore) withPinned(p ddl.Pinned) *indexStore {
+	s.safeDB, s.promoteDB = p.SafeDB, p.PromoteDB
+	return &s
 }
 
 func newIndexStore(ref objstore.BackupRef, idx objstore.BackupIndex) *indexStore {
 	ref.Base = idx.Base
-	s := &indexStore{ref: ref, parts: map[string]map[string][]BackupPart{}}
+	s := &indexStore{ref: ref, parts: map[string]map[string][]BackupPart{}, safeDB: objstore.SafeDatabase, promoteDB: promoteDatabase}
 	for _, table := range idx.Tables {
 		byPartition := s.parts[table.PhysicalTable]
 		if byPartition == nil {
@@ -78,7 +89,7 @@ func (s *indexStore) Parts(tableID, partitionID string) []BackupPart {
 	return s.parts[ddl.CHTableName(tableID)][partitionID]
 }
 
-// RestorePartitions runs objstore.RestoreSQLAt synchronously: si_snode may not
+// RestorePartitions runs objstore.Endpoint.RestoreInto synchronously: si_snode may not
 // read system.backups, so the ASYNC form Plan S3-C1's jobs poll is not
 // available to it, and a rebuild restores one partition per statement. The
 // statement carries the key, so a failure names the backup, the table and
@@ -100,10 +111,15 @@ func (s *indexStore) RestorePartitions(ctx context.Context, conn clickhouse.Conn
 			slog.Warn("rebuild: could not drop a temporary named collection", "backup", s.ref.Name, "error", err.Error())
 		}
 	}()
-	sql := objstore.RestoreSQLAt(endpoint, s.ref.Owner, s.ref.Name, s.ref.Base, physical, clause, objstore.Scratch{Database: promoteDatabase, Table: scratch})
-	if err := conn.Exec(ctx, sql); err != nil {
+	// The local safe table was created and verified by the rebuild. As for
+	// own-unsafe recovery, clone that pinned schema before copying data.
+	target := objstore.Scratch{Database: s.promoteDB, Table: scratch}
+	if err := conn.Exec(ctx, "CREATE TABLE "+target.Qualified()+" AS "+ddl.QualifiedName(s.safeDB, physical)); err != nil {
+		return fmt.Errorf("rebuild: create scratch %s: %w", target.Qualified(), err)
+	}
+	if err := endpoint.RestoreInto(ctx, conn, s.ref.Owner, s.ref.Name, s.ref.Base, physical, clause, target); err != nil {
 		return fmt.Errorf("rebuild: restore %s partitions %v of backup %s into %s.%s: %s",
-			tableID, partitionIDs, s.ref.Name, promoteDatabase, scratch, redactSecret(err.Error(), s.ref.Credentials))
+			tableID, partitionIDs, s.ref.Name, s.promoteDB, scratch, redactSecret(err.Error(), s.ref.Credentials))
 	}
 	return nil
 }

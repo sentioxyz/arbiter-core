@@ -253,7 +253,7 @@ func TestNextDifferentialBackupAlwaysBasesOnTheChainsFull(t *testing.T) {
 	}
 }
 
-func TestBackuperWithASessionTokenBasesOnTheFull(t *testing.T) {
+func TestBackuperAlwaysBasesOnTheFull(t *testing.T) {
 	// Given: a full and one differential on it; the next run's BACKUP.
 	at := s3T0.Add(48 * time.Hour)
 	full := BackupIndex{Format: BackupIndexFormat, NetworkID: "current", OwnerIndexerID: 1, Name: BackupName(s3T0, BackupFull), Kind: BackupFull, ChainLength: 1}
@@ -265,7 +265,7 @@ func TestBackuperWithASessionTokenBasesOnTheFull(t *testing.T) {
 		want  string
 	}{
 		{"session token", tokenCredentials(), "'owner-1/" + full.Name + "/')"},
-		{"static key pair", Credentials{AccessKeyID: "k", SecretAccessKey: "s"}, "/owner-1/" + diff.Name + "/', 'k', 's')"},
+		{"static key pair", Credentials{AccessKeyID: "k", SecretAccessKey: "s"}, "/owner-1/" + full.Name + "/', 'k', 's')"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			conn := &scriptConn{t: t, indexes: []BackupIndex{full, diff}}
@@ -297,7 +297,7 @@ func TestBackuperWithASessionTokenBasesOnTheFull(t *testing.T) {
 			if idx.Kind != BackupIncremental || idx.ChainLength != 3 {
 				t.Errorf("index %+v", idx)
 			}
-			if tc.creds.SessionToken != "" && idx.Base != full.Name {
+			if idx.Base != full.Name {
 				t.Errorf("a differential's Base names its full: %q", idx.Base)
 			}
 		})

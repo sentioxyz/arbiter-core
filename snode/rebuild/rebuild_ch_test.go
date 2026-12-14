@@ -751,3 +751,55 @@ func TestRestorePartitionsSelectsRulesV3Partitions(t *testing.T) {
 		}
 	}
 }
+
+// The source uses the protocol database name while the target has its own
+// pinned databases. Only the requested partition should reach the scratch.
+func TestIndexStoreRestoresIntoPinnedLocalSchema(t *testing.T) {
+	if os.Getenv("ARBITER_CH_S3") != "1" {
+		t.Skip("requires the ClickHouse mechanics S3 bucket")
+	}
+	ctx := context.Background()
+	conn := chtest.Open(t, os.Getenv("CH_ADDR"))
+	bucket, err := objstore.ParseBucket(os.Getenv("CH_S3_ENDPOINT") + "/" + os.Getenv("CH_S3_BUCKET"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	write := objstore.Credentials{AccessKeyID: os.Getenv("CH_S3_LOCKDELETE_ACCESS_KEY"), SecretAccessKey: os.Getenv("CH_S3_LOCKDELETE_SECRET_KEY")}
+	read := objstore.Credentials{AccessKeyID: os.Getenv("CH_S3_READONLY_ACCESS_KEY"), SecretAccessKey: os.Getenv("CH_S3_READONLY_SECRET_KEY")}
+	ep, closeEndpoint, err := objstore.OpenEndpoint(ctx, conn, bucket, write)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeEndpoint()
+	owner := uint64(time.Now().UnixMicro())
+	suffix := fmt.Sprint(owner)
+	pinned := ddl.Pinned{SafeDB: "local_safe_" + suffix, PromoteDB: "local_promote_" + suffix, UnsafeDB: "local_unsafe_" + suffix, NodeID: "test"}
+	schema := rebuildSchema(suffix)
+	_, safe, _, err := ddl.Intents(pinned, schema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustExec(t, conn, "CREATE DATABASE IF NOT EXISTS hg_safe")
+	mustExec(t, conn, "CREATE DATABASE "+pinned.SafeDB)
+	mustExec(t, conn, "CREATE DATABASE "+pinned.PromoteDB)
+	dropDatabasesAtEnd(t, conn, pinned.SafeDB, pinned.PromoteDB)
+	mustExec(t, conn, safe.CreateFreshSQL())
+	safe.Database = objstore.SafeDatabase
+	mustExec(t, conn, safe.CreateFreshSQL())
+	remote := ddl.QualifiedName(safe.Database, safe.Table)
+	t.Cleanup(func() { _ = conn.Exec(ctx, "DROP TABLE IF EXISTS "+remote+" SYNC") })
+	insertRows(t, conn, safe.Database, safe.Table, "a", 0, 3)
+	insertRows(t, conn, safe.Database, safe.Table, "b", 3, 2)
+	name := objstore.BackupName(time.Now(), objstore.BackupFull)
+	if err := conn.Exec(ctx, "BACKUP TABLE "+remote+" TO "+ep.Backup(owner, name)); err != nil {
+		t.Fatal("could not back up fixture table")
+	}
+	store := newIndexStore(objstore.BackupRef{Bucket: bucket, Owner: owner, Name: name, Credentials: read}, objstore.BackupIndex{}).withPinned(pinned)
+	if err := store.RestorePartitions(ctx, conn, schema.TableID, []string{"p_a"}, "scratch"); err != nil {
+		t.Fatal(err)
+	}
+	var rows uint64
+	if err := conn.QueryRow(ctx, "SELECT count() FROM "+ddl.QualifiedName(pinned.PromoteDB, "scratch")).Scan(&rows); err != nil || rows != 3 {
+		t.Fatalf("restored rows = %d, want 3: %v", rows, err)
+	}
+}

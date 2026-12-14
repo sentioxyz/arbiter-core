@@ -112,3 +112,68 @@ func TestAuthorizeSettleTrackRefusesAnotherPurposeAndAStaleToken(t *testing.T) {
 		t.Fatalf("next epoch: %v", err)
 	}
 }
+
+func TestSettleRequiresGovernanceAndDistinctOperationalPurpose(t *testing.T) {
+	keys := sortedSigners(t, 3)
+	ops := keys[2]
+	chain, err := NewAuthorityChain(AuthorityAnchor{
+		NetworkID: "test", GenesisSnapshotID: "genesis", Epoch: 2,
+		Addresses: []string{keys[0].Address(), keys[1].Address()}, Threshold: 2,
+		OperationsAddresses: []string{ops.Address()},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := testCmd()
+	cmd.PromotionSeq = 42
+	track := testSettleCommand()
+	sign := func(key *Signer, context ConsensusContext) string {
+		t.Helper()
+		token, err := key.SignSettleTrackWithContext(track, context)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return token
+	}
+	ctx := chain.Context()
+	proof := sign(keys[0], ctx) + TokenSetSeparator + sign(keys[1], ctx)
+	dispatch, err := ops.SignSettlePromotionWithContext(cmd, ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ordinary, err := ops.SignPromotionWithContext(cmd, ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := chain.AuthorizeSettle(cmd, dispatch, track, proof, 2, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := chain.Validator(time.Minute).AuthorizePromotion(cmd, dispatch); err == nil {
+		t.Fatal("settle authorized live apply")
+	}
+	previous := ctx
+	previous.AuthorityEpoch--
+	unlisted := cmd
+	unlisted.PromotionSeq++
+	other, err := ops.SignSettlePromotionWithContext(unlisted, ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name         string
+		promotion    arbiter.PromoteSafePartition
+		token, proof string
+		indexer      uint64
+	}{
+		{"one governor", cmd, dispatch, sign(keys[0], ctx), 2},
+		{"online signer", cmd, dispatch, sign(ops, ctx), 2},
+		{"ordinary purpose", cmd, ordinary, proof, 2},
+		{"different indexer", cmd, dispatch, proof, 3},
+		{"unlisted sequence", unlisted, other, proof, 2},
+		{"stale epoch", cmd, dispatch, sign(keys[0], previous) + TokenSetSeparator + sign(keys[1], previous), 2},
+	} {
+		if _, err := chain.AuthorizeSettle(tc.promotion, tc.token, track, tc.proof, tc.indexer, time.Minute); err == nil {
+			t.Errorf("accepted %s", tc.name)
+		}
+	}
+}

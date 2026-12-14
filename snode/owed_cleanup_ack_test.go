@@ -240,7 +240,7 @@ func TestPromotionCleanupOwesItsAckUntilTheArbiterAcceptsIt(t *testing.T) {
 			if err := tc.run(t, role, fake, cleanup); err == nil {
 				t.Fatal("the cleanup reported success although the arbiter did not accept its acknowledgement")
 			}
-			if got, wantExec := conn.executed(), []string{"ALTER TABLE hg_unsafe.db__t DROP PART 'all_9_9_0'"}; !slices.Equal(got, wantExec) {
+			if got, wantExec := conn.executed(), []string{"ALTER TABLE `hg_unsafe`.`db__t` DROP PART 'all_9_9_0'"}; !slices.Equal(got, wantExec) {
 				t.Fatalf("executed %q, want %q", got, wantExec)
 			}
 			if got, err := role.PromotedUnsafeParts("db.t"); err != nil || len(got) != 0 {

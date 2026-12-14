@@ -141,7 +141,7 @@ func TestSNodeFollowsAuthorityRotationWithoutRestart(t *testing.T) {
 	if err := role.authorizeCleanup(ctx, cleanup, ctok); err != nil {
 		t.Fatalf("cleanup with new key: %v", err)
 	}
-	if err := role.handlePromote(ctx, wire.PromoteToPB(cmd), sign(a, 1), false); err == nil || !strings.Contains(err.Error(), "promote authority") {
+	if err := role.handlePromote(ctx, wire.PromoteToPB(cmd), sign(a, 1), nil); err == nil || !strings.Contains(err.Error(), "promote authority") {
 		t.Fatalf("handlePromote with rotated-out key = %v", err)
 	}
 }

@@ -2,6 +2,7 @@ package authority
 
 import (
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/housegate/housegate/pkg/replay"
@@ -16,6 +17,10 @@ import (
 // SNode answers each from its journal. A settle token authorizes nothing else,
 // and no other token authorizes a settle.
 const SettleTrackPurpose = "arbiter-settle-track-v1"
+
+// SettleProofMaxAge bounds the lifetime of a forwarded authorization even
+// when the admin RPC or local attempt allows a longer timeout.
+const SettleProofMaxAge = time.Minute
 
 const settleTrackCommandDomain = "arbiter-settle-track-command-v1"
 
@@ -58,4 +63,39 @@ func (v *Validator) AuthorizeSettleTrack(cmd arbiter.SettleTrackCommand, token s
 		return "", err
 	}
 	return v.verifyExactContext("settle track", h, SettleTrackPurpose, token, ctx, true)
+}
+
+// SettlePromotionPurpose separates journal-only dispatch from live apply.
+// Neither token is usable for the other operation, even if the stream peer
+// adds or strips every settlement field.
+const SettlePromotionPurpose = "arbiter-settle-promotion-v1"
+
+func (s *Signer) SignSettlePromotionWithContext(cmd arbiter.PromoteSafePartition, ctx ConsensusContext) (string, error) {
+	h, err := PromoteCommandHash(cmd)
+	if err != nil {
+		return "", err
+	}
+	return s.signWithContextPurpose(h, SettlePromotionPurpose, ctx, time.Now().Unix())
+}
+
+func (v *Validator) AuthorizeSettlePromotionInContext(cmd arbiter.PromoteSafePartition, token string, ctx ConsensusContext) (string, error) {
+	h, err := PromoteCommandHash(cmd)
+	if err != nil {
+		return "", err
+	}
+	return v.verifyExactContext("settle promotion", h, SettlePromotionPurpose, token, ctx, true)
+}
+
+// AuthorizeSettle authenticates both tokens against the same verified epoch.
+// The operational key authenticates the promotion body. Only governance can
+// authorize a journal-only answer for the specified track and sequence.
+func (c AuthorityChain) AuthorizeSettle(cmd arbiter.PromoteSafePartition, token string, track arbiter.SettleTrackCommand, proof string, indexerID uint64, maxAge time.Duration) (string, error) {
+	if track.IndexerID != indexerID || !slices.Contains(track.PromotionSeqs, cmd.PromotionSeq) {
+		return "", fmt.Errorf("settle track does not cover indexer %d promotion %d", indexerID, cmd.PromotionSeq)
+	}
+	if _, err := c.Validator(maxAge).AuthorizeSettlePromotionInContext(cmd, token, c.Context()); err != nil {
+		return "", err
+	}
+	governance := Validator{AllowedAddresses: addressSet(c.Addresses), Threshold: c.Threshold, MaxTokenAge: min(maxAge, SettleProofMaxAge)}
+	return governance.AuthorizeSettleTrack(track, proof, c.Context())
 }

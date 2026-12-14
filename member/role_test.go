@@ -797,7 +797,7 @@ func TestRoleStatsExportEveryKeyIncludingZeros(t *testing.T) {
 				}
 			}
 		}
-		for _, o := range []install.Outcome{"kept", "rename_race", "split", "doubled", "foreign", "missed", "refused", "unreachable"} {
+		for _, o := range []install.Outcome{"kept", "rename_race", "split", "doubled", "foreign", "peer_foreign", "missed", "refused", "unreachable"} {
 			if _, ok := s.InstallOutcomes[o]; !ok {
 				t.Fatalf("%s: outcome %s missing from %v", when, o, s.InstallOutcomes)
 			}

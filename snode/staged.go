@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"reflect"
 	"sort"
+	"strings"
 
 	pb "github.com/sentioxyz/arbiter-proto/gen/pb"
 	"google.golang.org/grpc"
@@ -15,6 +16,7 @@ import (
 	"github.com/housegate/housegate/pkg/replay/chexec"
 	"github.com/housegate/housegate/pkg/replay/nativepayload"
 	"github.com/housegate/housegate/pkg/replay/payloadexec"
+	sicore "github.com/housegate/housegate/pkg/storageintegrity"
 
 	"github.com/sentioxyz/arbiter-core"
 )
@@ -27,6 +29,60 @@ type PrepareRequest struct {
 	Envelope        arbiter.StatementEnvelope
 	PayloadEncoding string
 	Revision        int
+	sequencedLegacy *arbiter.StatementEnvelope
+}
+
+// NewPrepareRequest converts the authenticated source envelope. Only the
+// journal recovery path can supply a confirmed, pre-upgrade identity.
+func NewPrepareRequest(env sicore.StatementEnvelope) (PrepareRequest, error) {
+	parsed, legacy := env.SequencedLegacyID()
+	if !legacy {
+		var err error
+		parsed, err = sicore.ParseStatementID(env.StatementID)
+		if err != nil {
+			return PrepareRequest{}, fmt.Errorf("statement id %q: %w", env.StatementID, err)
+		}
+	}
+	id := arbiter.StatementID{ClientAccount: parsed.Account, ClientLane: parsed.Lane, ClientSeq: parsed.Seq, ClientNonce: parsed.Nonce}
+	if env.Signer != "" && strings.ToLower(env.Signer) != id.ClientAccount {
+		return PrepareRequest{}, fmt.Errorf("statement signer %q does not match client account %q", env.Signer, id.ClientAccount)
+	}
+	var kind arbiter.StatementKind
+	switch env.StatementKind {
+	case sicore.KindInsert:
+		kind = arbiter.StatementKindInsert
+	default:
+		return PrepareRequest{}, fmt.Errorf("unsupported statement kind %q", env.StatementKind)
+	}
+	converted := arbiter.StatementEnvelope{
+		StatementID:     id,
+		StatementKind:   kind,
+		SQL:             env.SQL,
+		SQLHash:         env.SQLHash,
+		SettingsHash:    env.SettingsHash,
+		PayloadRef:      env.PayloadRef,
+		PayloadHash:     env.PayloadHash,
+		PayloadLength:   env.PayloadLength,
+		TargetTableID:   env.TargetTableID,
+		UserJWS:         env.UserJWS,
+		EnvelopeVersion: env.EnvelopeVersion,
+		NetworkID:       env.NetworkID,
+		KeeperShardID:   env.KeeperShardID,
+		PayloadFormat:   env.PayloadEncoding,
+		ClientRevision:  uint32(env.Revision),
+		SchemaHash:      env.SchemaHash,
+		RowIDProfileID:  env.RowIDProfileID,
+	}
+	req := PrepareRequest{Envelope: converted, PayloadEncoding: env.PayloadEncoding, Revision: env.Revision}
+	if legacy {
+		req.sequencedLegacy = &converted
+	}
+	return req, nil
+}
+
+func (req PrepareRequest) validPrepareNonce() bool {
+	return arbiter.ValidClientNonce(req.Envelope.StatementID.ClientNonce) ||
+		(req.sequencedLegacy != nil && *req.sequencedLegacy == req.Envelope)
 }
 
 type PreparedLocalResult struct {
@@ -91,6 +147,9 @@ func (r *Role) PrepareLocalStatement(ctx context.Context, req PrepareRequest, pa
 	payloadEncoding, revision, err := validatePrepareBindings(req, ErrPayloadMismatchPreWrite)
 	if err != nil {
 		return PreparedLocalResult{}, err
+	}
+	if !req.validPrepareNonce() {
+		return PreparedLocalResult{}, fmt.Errorf("invalid client_nonce: %w", ErrPayloadMismatchPreWrite)
 	}
 	flat := req.Envelope.StatementID.Flat()
 	rec, ok, err := r.journal.load(flat)

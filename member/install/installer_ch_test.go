@@ -172,6 +172,61 @@ func TestInstallDivergedPartitionIsRebuiltWithDropAndAttach(t *testing.T) {
 	}
 }
 
+// A pooled peer is shared by unrelated owners. Its unverified scratch must
+// be gone before trying the next source, even if every other source failed.
+func TestInstallForeignPeerFallsBack(t *testing.T) {
+	for _, next := range []string{sources.SourcePeerUnsafePull, sources.SourceRestore, "none"} {
+		t.Run(next, func(t *testing.T) {
+			f := newFixture(t, requireCH(t))
+			c := f.table(0, "dex.swaps", 3, false)
+			inst := f.newInstaller(nil)
+			f.start(inst)
+			// Journal an empty snapshot to avoid the bootstrap restore probe.
+			s0 := f.update("s0", 9, c)
+			f.mustApply(inst, s0)
+			f.promote(c, row{"", 1})
+			s1 := f.update("s1", 10, c)
+			owner := f.source(sources.SourceOwnerPull, outcome(sources.OutcomeMissed, nil))
+			bad := f.source(sources.SourcePeerUnsafePull, f.foreign(row{"", 66}))
+			good := f.source(next, func(ctx context.Context, need sources.Need, scratch sources.Scratch) sources.Result {
+				if left := f.stageTables(); !slices.Equal(left, []string{scratch.Table}) {
+					t.Fatalf("stage before fallback = %v, want only %s", left, scratch.Table)
+				}
+				return f.pullTo(ctx, need, scratch, 1)
+			})
+			if next == "none" {
+				f.setSources(0, owner, bad)
+				requireRefusal(t, inst.Apply(context.Background(), s1), ErrNoSourceSucceeded, "peer_unsafe_pull: foreign")
+				f.requireCopyEqualsManifest(c, s0)
+			} else {
+				f.setSources(0, owner, bad, good)
+				f.mustApply(inst, s1)
+				f.requireCopyEqualsManifest(c, s1)
+				if good.calls() != 1 || inst.Stats().Installs[next] != 1 {
+					t.Fatalf("fallback calls = %d, installs = %v", good.calls(), inst.Stats().Installs)
+				}
+			}
+			if owner.calls() != 1 || bad.calls() != 1 || inst.Stats().Outcomes[OutcomePeerForeign] != 1 {
+				t.Fatalf("owner calls = %d, peer calls = %d, outcomes = %v", owner.calls(), bad.calls(), inst.Stats().Outcomes)
+			}
+			if left := f.stageTables(); len(left) != 0 {
+				t.Fatalf("stage tables after peer rejection = %v", left)
+			}
+			inst = f.newInstaller(nil)
+			f.start(inst)
+			j, _ := inst.Entry(0)
+			if tj := j.Tables[c.TableKey]; tj == nil || tj.Foreign || tj.ForeignScratch != "" {
+				t.Fatalf("journal after restart = %+v", tj)
+			}
+			if next == "none" {
+				f.setSources(0, f.source(sources.SourceRestore, f.pull(1)))
+				f.mustApply(inst, s1)
+				f.requireCopyEqualsManifest(c, s1)
+			}
+		})
+	}
+}
+
 // TestInstallForeignScratchQuarantinesTheTableAndKeepsTheScratch: a pull that
 // delivers rows the manifest does not list quarantines the whole table: the
 // scratch stays for forensics across a restart, nothing more is fetched for

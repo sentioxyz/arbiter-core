@@ -1,6 +1,7 @@
 package authority
 
 import (
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -280,6 +281,14 @@ func TestAuthorityChainFollowsThreshold(t *testing.T) {
 	}
 	if err := lowered.Validate(); err != nil {
 		t.Fatal(err)
+	}
+	// The tip's threshold of one cannot retroactively authenticate a
+	// competing update from epoch 1, which required two signers.
+	if _, err := lowered.Extend(1, []SignedConsensusUpdate{sign(upd(1, 2), s[0])}); err == nil || errors.Is(err, ErrAuthorityFork) {
+		t.Fatalf("under-signed history: %v", err)
+	}
+	if _, err := lowered.Extend(1, []SignedConsensusUpdate{sign(upd(1, 2), s[0], s[2])}); !errors.Is(err, ErrAuthorityFork) {
+		t.Fatalf("signed fork: %v", err)
 	}
 	// Promotions on the SNode stay single-signature.
 	if v := lowered.Validator(time.Minute); v.Threshold != 1 {

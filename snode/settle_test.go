@@ -15,8 +15,11 @@ import (
 
 	clickhouse "github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/housegate/housegate/pkg/replay/payloadexec"
+	pb "github.com/sentioxyz/arbiter-proto/gen/pb"
 
 	"github.com/sentioxyz/arbiter-core"
+	"github.com/sentioxyz/arbiter-core/authority"
+	"github.com/sentioxyz/arbiter-core/dataplane"
 	"github.com/sentioxyz/arbiter-core/wire"
 )
 
@@ -39,7 +42,28 @@ func seedSettleCommand(schema payloadexec.TableSchema, part arbiter.CandidatePar
 // settle delivers cmd through the subscription dispatch with settle set.
 func settle(t *testing.T, ctx context.Context, role *Role, signer commandSigner, cmd arbiter.PromoteSafePartition) error {
 	t.Helper()
-	return role.dispatchPromotionCommand(ctx, wire.SettlePromotionCommandPB(cmd, mustSignPromotion(t, signer, cmd)))
+	cctx := authority.ConsensusContext{NetworkID: role.cfg.NetworkID, GenesisSnapshotID: "settle-test"}
+	key := signer.(*authority.Signer)
+	follower, err := dataplane.NewAuthorityFollower(role.d.Client, dataplane.AuthorityFollowerConfig{
+		Anchor:   authority.AuthorityAnchor{NetworkID: cctx.NetworkID, GenesisSnapshotID: cctx.GenesisSnapshotID, Addresses: []string{key.Address()}},
+		StateDir: t.TempDir(), MaxTokenAge: time.Minute,
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous := role.follower
+	role.follower = follower
+	defer func() { role.follower = previous }()
+	track := wire.SettleTrack{IndexerID: role.cfg.IndexerID, ExpectedGeneration: 1, PromotionSeqs: []uint64{cmd.PromotionSeq}}
+	track.AuthorityJWS, err = key.SignSettleTrackWithContext(track.Canonical(), cctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := key.SignSettlePromotionWithContext(cmd, cctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return role.dispatchPromotionCommand(ctx, wire.SettlePromotionCommandPB(cmd, token, track))
 }
 
 func settleAnswers(role *Role) map[SettleOutcome]uint64 { return role.SettleStats().Answers }
@@ -174,7 +198,7 @@ func TestSettleFinishesAPublishedIntent(t *testing.T) {
 	baseConn := role.d.Conn
 	failing := &failAfterReplaceConn{Conn: baseConn}
 	role.d.Conn = failing
-	if err := role.handlePromote(ctx, wire.PromoteToPB(cmd), mustSignPromotion(t, signer, cmd), false); err == nil || !failing.replaced {
+	if err := role.handlePromote(ctx, wire.PromoteToPB(cmd), mustSignPromotion(t, signer, cmd), nil); err == nil || !failing.replaced {
 		t.Fatalf("the promotion must fail after its REPLACE became visible: %v", err)
 	}
 	deps := role.d
@@ -213,7 +237,7 @@ func TestSettleRollsBackAnUnpublishedIntentAndAnswersNotApplied(t *testing.T) {
 	cmd := seedSettleCommand(schema, part, 1, "")
 	baseConn := role.d.Conn
 	role.d.Conn = failReplaceConn{Conn: baseConn}
-	if err := role.handlePromote(ctx, wire.PromoteToPB(cmd), mustSignPromotion(t, signer, cmd), false); err == nil ||
+	if err := role.handlePromote(ctx, wire.PromoteToPB(cmd), mustSignPromotion(t, signer, cmd), nil); err == nil ||
 		!strings.Contains(err.Error(), "injected pre-REPLACE failure") {
 		t.Fatalf("the promotion must fail at its REPLACE: %v", err)
 	}
@@ -289,7 +313,7 @@ func TestSettleNeverBuildsAShadowOrTouchesHgSafe(t *testing.T) {
 
 	for _, statement := range recording.executed() {
 		if strings.Contains(statement, "REPLACE PARTITION") || strings.Contains(statement, "ATTACH PARTITION") ||
-			strings.Contains(statement, role.cfg.SafeDatabase+".") || strings.Contains(statement, role.cfg.UnsafeDatabase+".") {
+			strings.Contains(statement, role.cfg.SafeDatabase) || strings.Contains(statement, role.cfg.UnsafeDatabase) {
 			t.Fatalf("the settle ran %q: it never builds a shadow and never writes hg_safe or hg_unsafe", statement)
 		}
 	}
@@ -369,4 +393,64 @@ func TestSettleStatsCountEveryOutcome(t *testing.T) {
 			t.Fatalf("outcome %q, want %q", o, label)
 		}
 	}
+}
+
+func TestSettleRefusalsLeaveJournalUnchanged(t *testing.T) {
+	key := mustTestSigner(t, "a")
+	cfg, genesis := followConfig(t, key)
+	cfg.IndexerID = 2
+	role, claims := newIntakeHarness(t, nil, cfg)
+	ctx := authority.ConsensusContext{NetworkID: cfg.NetworkID, GenesisSnapshotID: genesis}
+	cmd := arbiter.PromoteSafePartition{TableID: "db.t", PartitionID: "p", PromotionSeq: 4}
+	live, err := key.SignPromotionWithContext(cmd, ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := key.SignSettlePromotionWithContext(cmd, ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	track := wire.SettleTrack{IndexerID: cfg.IndexerID, ExpectedGeneration: 1, PromotionSeqs: []uint64{4}}
+	track.AuthorityJWS, err = key.SignSettleTrackWithContext(track.Canonical(), ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	flagOnly := wire.PromotionCommandPB(cmd, live)
+	flagOnly.Settle = true
+	proofOnly := wire.SettlePromotionCommandPB(cmd, token, track)
+	proofOnly.Settle = false
+	wrongGeneration := wire.SettlePromotionCommandPB(cmd, token, track)
+	wrongGeneration.SettleProof.ExpectedGeneration++
+	before := cloneLocalState(role.state.s)
+	for name, msg := range map[string]*pb.PromotionCommand{
+		"flag without proof": flagOnly,
+		"proof without flag": proofOnly,
+		"ordinary dispatch":  wire.SettlePromotionCommandPB(cmd, live, track),
+		"stripped settle":    wire.PromotionCommandPB(cmd, token),
+		"wrong generation":   wrongGeneration,
+	} {
+		if err := role.dispatchPromotionCommand(context.Background(), msg); err == nil {
+			t.Errorf("%s accepted", name)
+		}
+		if !reflect.DeepEqual(before, cloneLocalState(role.state.s)) {
+			t.Fatalf("%s changed journal", name)
+		}
+	}
+	follower := role.follower
+	role.follower = nil
+	if err := role.dispatchPromotionCommand(context.Background(), wire.SettlePromotionCommandPB(cmd, token, track)); err == nil {
+		t.Fatal("static allowlist authorized settlement")
+	}
+	wantSettleAnswers(t, role, nil)
+	if len(claims.promotionAcks()) != 0 {
+		t.Fatal("refused settle sent an ACK")
+	}
+	role.follower = follower
+	if err := role.dispatchPromotionCommand(context.Background(), wire.SettlePromotionCommandPB(cmd, token, track)); err != nil {
+		t.Fatal(err)
+	}
+	if acks := claims.promotionAcks(); len(acks) != 1 || acks[0].Applied || acks[0].PromotionSeq != cmd.PromotionSeq {
+		t.Fatal("valid settle did not send the expected ACK")
+	}
+	wantSettleAnswers(t, role, map[SettleOutcome]uint64{SettleNotApplied: 1})
 }

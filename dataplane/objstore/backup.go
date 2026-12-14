@@ -17,7 +17,7 @@ import (
 )
 
 // Backuper takes one backup of its owner's hg_safe per Run: a full backup
-// that starts a chain, or an incremental one on the chain's latest backup.
+// that starts a chain, or a differential on its full backup.
 type Backuper struct {
 	// Conn is the owner's source ClickHouse, logged in as si_backup.
 	Conn      clickhouse.Conn
@@ -60,12 +60,10 @@ func NextBackup(latest *BackupIndex, maxChainLinks uint32) (BackupKind, string, 
 	return BackupIncremental, latest.Name, latest.ChainLength + 1
 }
 
-// NextDifferentialBackup is NextBackup for credentials with a session
-// token: every incremental backup is based on its chain's full backup, not
-// on the previous link, because a backup taken through a temporary named
-// collection records its base under that run's collection, and a RESTORE
-// can override only one level of base (RestoreSQLAt). The chain length and
-// the rule that starts a new full backup are NextBackup's. The full backup
+// NextDifferentialBackup bases every incremental backup on the chain's
+// full backup. RESTORE can override only one level of base. This keeps
+// peer restores safe for both static and temporary credentials. The chain
+// length and the rule that starts a new full backup are NextBackup's. The full backup
 // is latest itself or latest's Base, which must name a full backup among
 // indexes; otherwise (a chain of a static key pair's incremental links) the
 // next backup is full.
@@ -87,8 +85,8 @@ func NextDifferentialBackup(latest *BackupIndex, indexes []BackupIndex, maxChain
 
 // Run takes the next backup and writes its index: the latest published
 // manifest and the owner's entry in it, the owner's indexes, the kind
-// (NextBackup, or NextDifferentialBackup with a session token), a refusal
-// of a name that exists already, hg_safe's tables and
+// (NextDifferentialBackup), a refusal of a name that exists already,
+// hg_safe's tables and
 // their active parts, the BACKUP and, once it finished, the index object. It
 // returns the index it wrote.
 //
@@ -139,10 +137,7 @@ func (b *Backuper) Run(ctx context.Context) (BackupIndex, error) {
 	if len(indexes) > 0 {
 		latest = &indexes[len(indexes)-1]
 	}
-	kind, base, chain := NextBackup(latest, links)
-	if b.Credentials.SessionToken != "" {
-		kind, base, chain = NextDifferentialBackup(latest, indexes, links)
-	}
+	kind, base, chain := NextDifferentialBackup(latest, indexes, links)
 	name := BackupName(started, kind)
 	if latest != nil && name <= latest.Name {
 		if name == latest.Name {

@@ -345,7 +345,7 @@ func (r *Role) RunWithReady(ctx context.Context, ready func()) error {
 	stopOwnerAudit := r.startOwnerAudit(runCtx)
 	defer stopOwnerAudit()
 	runSubscription := func(ctx context.Context) error {
-		return r.d.Client.RunPromotionSubscription(ctx, r.cfg.NodeID, func(cmd *pb.PromotionCommand) error {
+		return r.d.Client.RunPromotionSubscriptionWithSettle(ctx, r.cfg.NodeID, r.follower != nil, func(cmd *pb.PromotionCommand) error {
 			return r.dispatchPromotionCommand(ctx, cmd)
 		})
 	}
@@ -779,9 +779,12 @@ func (r *Role) dispatchPromotionCommand(ctx context.Context, cmd *pb.PromotionCo
 		return nil
 	}
 	var err error
+	if cmd.GetSettle() != (cmd.GetSettleProof() != nil) || (cmd.GetSettle() && cmd.GetPromote() == nil) {
+		return fmt.Errorf("settle requires both a promotion and its governance proof")
+	}
 	switch m := cmd.GetCmd().(type) {
 	case *pb.PromotionCommand_Promote:
-		if err = r.handlePromote(ctx, m.Promote, cmd.GetAuthorityJws(), cmd.GetSettle()); err != nil {
+		if err = r.handlePromote(ctx, m.Promote, cmd.GetAuthorityJws(), cmd.GetSettleProof()); err != nil {
 			msg := "promotion failed; the subscription redelivers it"
 			if cmd.GetSettle() {
 				msg = "settle answer failed; the leader sends the promotion again while its settle is active"

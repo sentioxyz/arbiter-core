@@ -78,3 +78,31 @@ func TestSubmitLocalStatement_WritesSourceAndRegistersRC(t *testing.T) {
 		t.Fatalf("row count after failed submit: %d", got)
 	}
 }
+
+func TestIntakeQuotesPhysicalTableNames(t *testing.T) {
+	conn := requireCH(t)
+	for _, id := range []string{"my-db.table--one", "legacy.table`name"} {
+		t.Run(id, func(t *testing.T) {
+			schema := intakeSchema()
+			schema.TableID = id
+			cfg := testConfigS(t)
+			cfg.Tables = []payloadexec.TableSchema{schema}
+			cfg.SchemaRoot = payloadexec.SchemaRoot(cfg.NetworkID, cfg.Tables)
+			role, _ := newIntakeHarness(t, conn, cfg)
+			createIntakeTable(t, conn, role, schema)
+			table := CHTableName(id)
+			row := payloadexec.Row{RowID: make([]byte, 32), Values: []any{"p0", uint64(17)}}
+			if err := role.insertRows(t.Context(), role.cfg.UnsafeDatabase, table, []payloadexec.Row{row}); err != nil {
+				t.Fatal(err)
+			}
+			parts, err := activeParts(t.Context(), conn, role.cfg.UnsafeDatabase, table)
+			if err != nil || len(parts) != 1 {
+				t.Fatalf("parts = %v, error = %v", parts, err)
+			}
+			ids, err := role.scanPartRowIDs(t.Context(), table, parts[0].Name)
+			if err != nil || !reflect.DeepEqual(ids, []string{string(row.RowID)}) {
+				t.Fatalf("row IDs = %q, error = %v", ids, err)
+			}
+		})
+	}
+}

@@ -19,7 +19,7 @@ type safePartMappings struct {
 // safeMappings scans the whole replaced partition. REPLACE may rename every
 // old part as well as every candidate, so a before/after name diff cannot serve
 // as the next manifest's complete physical inventory.
-func (r *Role) safeMappings(ctx context.Context, safe, table string, sch payloadexec.TableSchema, cmd arbiter.PromoteSafePartition, post string) (safePartMappings, error) {
+func (r *Role) safeMappings(ctx context.Context, table string, sch payloadexec.TableSchema, cmd arbiter.PromoteSafePartition, post string) (safePartMappings, error) {
 	after, err := activeParts(ctx, r.d.Conn, r.cfg.SafeDatabase, table)
 	if err != nil {
 		return safePartMappings{}, err
@@ -31,7 +31,7 @@ func (r *Role) safeMappings(ctx context.Context, safe, table string, sch payload
 		names = append(names, p.Name)
 		infoByName[p.Name] = p
 	}
-	scans, err := chexec.ScanParts(ctx, r.d.Conn, safe, sch, names)
+	scans, err := chexec.ScanParts(ctx, r.d.Conn, r.cfg.SafeDatabase+"."+table, sch, names)
 	if err != nil {
 		return safePartMappings{}, err
 	}

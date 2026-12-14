@@ -1,6 +1,7 @@
 package snode
 
 import (
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -65,6 +66,9 @@ func (j *intakeJournal) load(flatID string) (intakeRecord, bool, error) {
 	rec, err := decodeIntakeRecord(path, data)
 	if err != nil {
 		return intakeRecord{}, false, err
+	}
+	if rec.StatementID != flatID {
+		return intakeRecord{}, false, fmt.Errorf("intake record statement_id does not match its key")
 	}
 	return rec, true, nil
 }
@@ -146,6 +150,12 @@ func (j *intakeJournal) list() ([]intakeRecord, error) {
 }
 
 func (j *intakeJournal) recordPath(flatID string) string {
+	// Preserve every existing key that fits NAME_MAX, including the
+	// temporary suffix needed for an atomic write. Longer IDs never fit.
+	if len(flatID) > (255-len(".json.tmp"))/2 {
+		sum := sha256.Sum256([]byte(flatID))
+		return filepath.Join(j.dir, "sha256-"+hex.EncodeToString(sum[:])+".json")
+	}
 	name := hex.EncodeToString([]byte(flatID)) + ".json"
 	return filepath.Join(j.dir, name)
 }

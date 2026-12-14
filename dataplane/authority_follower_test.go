@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"net"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/ethereum/go-ethereum/crypto"
 	pb "github.com/sentioxyz/arbiter-proto/gen/pb"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -291,5 +293,83 @@ func TestAuthorityFollowerAdoptsOperationsAuthority(t *testing.T) {
 	}
 	if _, err := restarted.AuthorizePromotion(ctx, promotion(), signedPromotion(t, o2, 2)); err == nil {
 		t.Fatal("revoked key accepted after restart")
+	}
+}
+
+type historyVoter struct {
+	pb.UnimplementedConsensusHistoryServiceServer
+	history *pb.ConsensusHistory
+}
+
+func (v *historyVoter) GetConsensusHistory(context.Context, *pb.GetConsensusHistoryRequest) (*pb.ConsensusHistory, error) {
+	return v.history, nil
+}
+
+func startHistoryVoter(t *testing.T, updates ...*pb.UpdateConsensusParamsCmd) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := grpc.NewServer()
+	pb.RegisterConsensusHistoryServiceServer(srv, &historyVoter{history: &pb.ConsensusHistory{
+		NetworkId: followNetwork, GenesisSnapshotId: followGenesis, Updates: updates, CurrentEpoch: uint64(len(updates)),
+	}})
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(srv.Stop)
+	return ln.Addr().String()
+}
+
+func TestAuthorityFollowerRetriesUnauthenticatedHistory(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	dir := t.TempDir()
+	a, b, c := followSigner(t), followSigner(t), followSigner(t)
+	first := followRotation(t, a, 0, b)
+	f := newFollower(t, dir, 0, a, &fakeHistory{updates: []*pb.UpdateConsensusParamsCmd{first}})
+	if err := f.Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	conflict := followRotation(t, a, 0, c)
+	conflict.AuthorityJws = ""
+	bad := Peer{ID: "bad", GRPCAddr: startHistoryVoter(t, conflict)}
+	good := Peer{ID: "good", GRPCAddr: startHistoryVoter(t, first, followRotation(t, b, 1, c))}
+	connect := func(peers ...Peer) *AuthorityFollower {
+		client, err := New(Config{Peers: peers})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(client.Close)
+		follower, err := NewAuthorityFollower(client, f.cfg, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return follower
+	}
+	onlyBad := connect(bad)
+	if err := onlyBad.Refresh(ctx); err == nil || errors.Is(err, authority.ErrAuthorityFork) {
+		t.Fatalf("unsigned alternative history: %v", err)
+	}
+	if _, err := onlyBad.AuthorizePromotion(ctx, promotion(), signedPromotion(t, b, 1)); err != nil {
+		t.Fatalf("valid promotion blocked: %v", err)
+	}
+	restarted := connect(bad, good)
+	if epoch, _, fork := restarted.Current(); epoch != 1 || fork != "" {
+		t.Fatalf("unverified fork persisted: epoch %d, fork %q", epoch, fork)
+	}
+	if err := restarted.Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if epoch, _, fork := restarted.Current(); epoch != 2 || fork != "" {
+		t.Fatalf("did not follow the next voter: epoch %d, fork %q", epoch, fork)
+	}
+	// Even when another peer has the original chain, a signed fork
+	// must immediately stop the follower and survive restart.
+	competing := Peer{ID: "competing", GRPCAddr: startHistoryVoter(t, followRotation(t, a, 0, c))}
+	if err := connect(competing, good).Refresh(ctx); !errors.Is(err, authority.ErrAuthorityFork) {
+		t.Fatalf("verified fork retried away: %v", err)
+	}
+	if _, _, fork := connect(good).Current(); fork == "" {
+		t.Fatal("verified fork not persisted")
 	}
 }

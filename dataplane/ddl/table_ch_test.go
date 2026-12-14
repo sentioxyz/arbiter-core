@@ -45,17 +45,17 @@ func strandReplica(t *testing.T, replicaConn clickhouse.Conn, p Pinned, sch payl
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := replicaConn.Exec(ctx, "CREATE DATABASE IF NOT EXISTS "+quoteIdent(p.UnsafeDB)); err != nil {
+	if err := replicaConn.Exec(ctx, "CREATE DATABASE IF NOT EXISTS "+QuoteIdent(p.UnsafeDB)); err != nil {
 		t.Fatal(err)
 	}
 	if err := replicaConn.Exec(ctx, unsafe.SQL()); err != nil {
 		t.Fatal(err)
 	}
-	if err := replicaConn.Exec(ctx, fmt.Sprintf("DETACH TABLE %s.%s", quoteIdent(p.UnsafeDB), quoteIdent(unsafe.Table))); err != nil {
+	if err := replicaConn.Exec(ctx, fmt.Sprintf("DETACH TABLE %s.%s", QuoteIdent(p.UnsafeDB), QuoteIdent(unsafe.Table))); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		_ = replicaConn.Exec(ctx, "DROP DATABASE IF EXISTS "+quoteIdent(p.UnsafeDB)+" SYNC")
+		_ = replicaConn.Exec(ctx, "DROP DATABASE IF EXISTS "+QuoteIdent(p.UnsafeDB)+" SYNC")
 	})
 }
 
@@ -274,7 +274,7 @@ func detachUnsafe(t *testing.T, conn clickhouse.Conn, p Pinned, sch payloadexec.
 	if err != nil {
 		t.Fatal(err)
 	}
-	q := fmt.Sprintf("DETACH TABLE %s.%s", quoteIdent(unsafe.Database), quoteIdent(unsafe.Table))
+	q := fmt.Sprintf("DETACH TABLE %s.%s", QuoteIdent(unsafe.Database), QuoteIdent(unsafe.Table))
 	if permanently {
 		q += " PERMANENTLY"
 	}
@@ -291,7 +291,7 @@ func assertOwnReplicaAttaches(t *testing.T, conn clickhouse.Conn, p Pinned, sch 
 	if err != nil || !slices.Equal(replicas, []string{p.NodeID}) {
 		t.Fatalf("replicas = %v, %v; the detached table's replica must be untouched", replicas, err)
 	}
-	if err := conn.Exec(ctx, fmt.Sprintf("ATTACH TABLE %s.%s", quoteIdent(unsafe.Database), quoteIdent(unsafe.Table))); err != nil {
+	if err := conn.Exec(ctx, fmt.Sprintf("ATTACH TABLE %s.%s", QuoteIdent(unsafe.Database), QuoteIdent(unsafe.Table))); err != nil {
 		t.Fatalf("re-attach the detached table: %v", err)
 	}
 	if err := VerifyProtocolTable(ctx, conn, unsafe); err != nil {
@@ -347,13 +347,13 @@ func TestScopedUnsafeRootChildren(t *testing.T) {
 		t.Fatalf("before the scoped root exists: %v, %v", children, err)
 	}
 	db := "hg_scoped_" + uniqueSuffix(t)
-	t.Cleanup(func() { _ = conn.Exec(context.Background(), "DROP DATABASE IF EXISTS "+quoteIdent(db)+" SYNC") })
-	if err := conn.Exec(ctx, "CREATE DATABASE IF NOT EXISTS "+quoteIdent(db)); err != nil {
+	t.Cleanup(func() { _ = conn.Exec(context.Background(), "DROP DATABASE IF EXISTS "+QuoteIdent(db)+" SYNC") })
+	if err := conn.Exec(ctx, "CREATE DATABASE IF NOT EXISTS "+QuoteIdent(db)); err != nil {
 		t.Fatal(err)
 	}
 	path := fmt.Sprintf("/sentio/%d/unsafe_inc/t_x__i7", p.KeeperShardID)
 	if err := conn.Exec(ctx, fmt.Sprintf("CREATE TABLE %s.t (v UInt64) ENGINE = ReplicatedMergeTree(%s, %s) ORDER BY v",
-		quoteIdent(db), quoteLiteral(path), quoteLiteral(p.NodeID))); err != nil {
+		QuoteIdent(db), quoteLiteral(path), quoteLiteral(p.NodeID))); err != nil {
 		t.Fatal(err)
 	}
 	children, err = ScopedUnsafeRootChildren(ctx, conn, p)

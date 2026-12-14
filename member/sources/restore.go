@@ -192,15 +192,19 @@ func (r *RestoreSource) Fetch(ctx context.Context, need Need, schema payloadexec
 	staged := Scratch{Database: scratch.Database, Table: scratch.Table + "_r"}
 	dropTemporary(ctx, r.conn, staged)
 	defer dropTemporary(ctx, r.conn, staged)
+	// Clone the validated local schema. RestoreInto requires the target to
+	// exist and never lets a peer-provided CREATE define it.
+	if err := r.conn.Exec(ctx, "CREATE TABLE "+staged.qualified()+" AS "+scratch.qualified()); err != nil {
+		return scrubKey(failure(res, "create the restore target", err), creds)
+	}
 	// A key with a session token restores through a temporary named
 	// collection; a static key pair through S3(url, key, secret), as before.
 	endpoint, closeEndpoint, err := objstore.OpenEndpoint(ctx, r.conn, bucket, creds)
 	if err != nil {
 		return scrubKey(failure(res, "open the restore endpoint", err), creds)
 	}
-	restore := objstore.RestoreSQLAt(endpoint, r.owner, backup, base, need.Table, clause,
+	err = endpoint.RestoreInto(ctx, r.conn, r.owner, backup, base, need.Table, clause,
 		objstore.Scratch{Database: staged.Database, Table: staged.Table})
-	err = r.conn.Exec(ctx, restore)
 	if dropErr := closeEndpoint(); dropErr != nil {
 		slog.Warn("sources: could not drop a temporary named collection", "owner", r.owner, "backup", backup, "error", dropErr.Error())
 	}
@@ -234,7 +238,7 @@ func (r *RestoreSource) Fetch(ctx context.Context, need Need, schema payloadexec
 func (r *RestoreSource) newestListing(indexes []objstore.BackupIndex, need Need) (string, string, bool) {
 	for i := len(indexes) - 1; i >= 0; i-- {
 		idx := indexes[i]
-		if idx.OwnerIndexerID != r.owner {
+		if idx.OwnerIndexerID != r.owner || (idx.Base != "" && !strings.HasSuffix(idx.Base, "-full")) {
 			continue
 		}
 		for _, t := range idx.Tables {

@@ -367,3 +367,29 @@ func TestPrepareLocalStatement_RejectsSchemaHashMismatchBeforeDecode(t *testing.
 		t.Fatalf("schema hash mismatch must not write unsafe parts: before=%d after=%d", before, after)
 	}
 }
+
+func TestPrepareLocalStatementRefusesInvalidNonceBeforeWrite(t *testing.T) {
+	role, _ := newIntakeHarness(t, nil, testConfigS(t))
+	req := stagedRequest([]byte("payload"))
+	req.Envelope.StatementID.ClientNonce = "a:b"
+	if _, err := role.PrepareLocalStatement(context.Background(), req, []byte("payload")); !errors.Is(err, ErrPayloadMismatchPreWrite) {
+		t.Fatalf("invalid nonce error = %v", err)
+	}
+}
+
+func TestLegacyPrepareNonceRequiresExactRecoveryEnvelope(t *testing.T) {
+	req := stagedRequest([]byte("legacy"))
+	req.Envelope.StatementID.ClientNonce = "old nonce"
+	if req.validPrepareNonce() {
+		t.Fatal("new request accepted a legacy nonce")
+	}
+	original := req.Envelope
+	req.sequencedLegacy = &original
+	if !req.validPrepareNonce() {
+		t.Fatal("confirmed legacy preparation refused")
+	}
+	req.Envelope.SQL += " "
+	if req.validPrepareNonce() {
+		t.Fatal("changed request reused recovery authorization")
+	}
+}

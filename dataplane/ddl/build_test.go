@@ -349,8 +349,8 @@ func TestCHTableName(t *testing.T) {
 func TestQuoteIdent_EscapesClickHouseCStyleSequences(t *testing.T) {
 	const input = "part\\n\\x41`tail"
 	const want = "`part\\\\n\\\\x41``tail`"
-	if got := quoteIdent(input); got != want {
-		t.Fatalf("quoteIdent(%q) = %q, want %q", input, got, want)
+	if got := QuoteIdent(input); got != want {
+		t.Fatalf("QuoteIdent(%q) = %q, want %q", input, got, want)
 	}
 }
 

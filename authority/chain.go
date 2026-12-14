@@ -49,6 +49,14 @@ type SignedConsensusUpdate struct {
 	AuthorityJWS string
 }
 
+// epochPolicy is the governance policy *before* one update. Operational
+// keys never authorize a change of governance.
+type epochPolicy struct {
+	Addresses     []string `json:"addresses"`
+	Threshold     uint32   `json:"threshold,omitempty"`
+	HasOperations bool     `json:"has_operations,omitempty"`
+}
+
 // AuthorityChain is a light client's verified view of the authority set: the
 // anchor, the set in force at Epoch, and the hash of every update it verified
 // from the anchor on (UpdateHashes[i] moved Anchor.Epoch+i to Anchor.Epoch+i+1).
@@ -70,6 +78,9 @@ type AuthorityChain struct {
 	// before the set existed reads as nil, which was the only value then.
 	OperationsAddresses []string `json:"operations_addresses,omitempty"`
 	UpdateHashes        []string `json:"update_hashes,omitempty"`
+	// PriorPolicies parallels UpdateHashes for partial history responses.
+	// Older files have only hashes; replay from the anchor rebuilds the policies.
+	PriorPolicies []epochPolicy `json:"prior_policies,omitempty"`
 }
 
 // NewAuthorityChain starts a chain at anchor. The anchor's addresses are
@@ -117,8 +128,17 @@ func (c AuthorityChain) Validate() error {
 	if _, err := NewAuthorityChain(c.Anchor); err != nil {
 		return err
 	}
-	if c.Epoch != c.Anchor.Epoch+uint64(len(c.UpdateHashes)) {
+	if c.Epoch < c.Anchor.Epoch || c.Epoch-c.Anchor.Epoch != uint64(len(c.UpdateHashes)) {
 		return fmt.Errorf("authority chain: epoch %d does not match anchor epoch %d plus %d verified updates", c.Epoch, c.Anchor.Epoch, len(c.UpdateHashes))
+	}
+	if len(c.PriorPolicies) != 0 && len(c.PriorPolicies) != len(c.UpdateHashes) {
+		return errors.New("authority chain: inconsistent policy history length")
+	}
+	for i, policy := range c.PriorPolicies {
+		keys, err := normalizeAuthorityAddresses(policy.Addresses)
+		if err != nil || !slices.Equal(keys, policy.Addresses) || int(policy.Threshold) > len(keys) {
+			return fmt.Errorf("authority chain: invalid governance policy at epoch %d", c.Anchor.Epoch+uint64(i))
+		}
 	}
 	addrs, err := normalizeAuthorityAddresses(c.Addresses)
 	if err != nil {
@@ -137,8 +157,8 @@ func (c AuthorityChain) Validate() error {
 // returns the chain advanced past every update it could verify. updates must
 // be contiguous: updates[i].Update.ExpectedEpoch == from+i.
 //
-// Updates for epochs the chain already verified are compared by hash; a
-// different update is ErrAuthorityFork. Each new update must name the chain's
+// Only a different update authenticated under the original epoch's policy
+// is ErrAuthorityFork. Every update, including a replay, must name the chain's
 // network and genesis and verify (deterministically, without a token-age
 // bound) against the set and threshold in force before it (arbiter#173: the
 // old k authorizes every change of k); the chain then adopts its normalized
@@ -160,8 +180,29 @@ func (c AuthorityChain) Extend(from uint64, updates []SignedConsensusUpdate) (Au
 	if from > c.Epoch && len(updates) > 0 {
 		return c, fmt.Errorf("authority history gap: it starts at epoch %d, the chain is at epoch %d", from, c.Epoch)
 	}
-	next := AuthorityChain{Anchor: c.Anchor, Epoch: c.Epoch, Addresses: slices.Clone(c.Addresses), Threshold: c.Threshold,
-		OperationsAddresses: slices.Clone(c.OperationsAddresses), UpdateHashes: slices.Clone(c.UpdateHashes)}
+	if len(updates) == 0 {
+		return c, nil
+	}
+	if uint64(len(updates)) > ^uint64(0)-from {
+		return c, errors.New("authority history: epoch overflow")
+	}
+	// Replay from a trusted policy, never from a key supplied by the
+	// conflicting update or from the latest (possibly rotated) key set.
+	policy := epochPolicy{c.Addresses, c.Threshold, c.OperationsAddresses != nil}
+	if from == c.Anchor.Epoch {
+		policy = epochPolicy{c.Anchor.Addresses, c.Anchor.Threshold, c.Anchor.OperationsAddresses != nil}
+	} else if from < c.Epoch {
+		idx := from - c.Anchor.Epoch
+		if idx >= uint64(len(c.PriorPolicies)) {
+			return c, errors.New("authority history: replay from the anchor to recover historical governance policies")
+		}
+		policy = c.PriorPolicies[idx]
+	}
+	next := c
+	next.Addresses = slices.Clone(c.Addresses)
+	next.OperationsAddresses = slices.Clone(c.OperationsAddresses)
+	next.UpdateHashes = slices.Clone(c.UpdateHashes)
+	next.PriorPolicies = slices.Clone(c.PriorPolicies)
 	for i, su := range updates {
 		epoch := from + uint64(i)
 		if su.Update.ExpectedEpoch != epoch {
@@ -171,17 +212,11 @@ func (c AuthorityChain) Extend(from uint64, updates []SignedConsensusUpdate) (Au
 		if err != nil {
 			return c, fmt.Errorf("authority history: epoch %d: %w", epoch, err)
 		}
-		if epoch < next.Epoch {
-			if known := next.UpdateHashes[epoch-next.Anchor.Epoch]; known != hash {
-				return c, fmt.Errorf("%w: epoch %d verified %s, served %s", ErrAuthorityFork, epoch, known, hash)
-			}
-			continue
-		}
 		if su.Update.NetworkID != next.Anchor.NetworkID || su.Update.GenesisSnapshotID != next.Anchor.GenesisSnapshotID {
 			return c, fmt.Errorf("authority history: epoch %d update names network %q genesis %q, want %q %q",
 				epoch, su.Update.NetworkID, su.Update.GenesisSnapshotID, next.Anchor.NetworkID, next.Anchor.GenesisSnapshotID)
 		}
-		v := Validator{AllowedAddresses: addressSet(next.Addresses), Threshold: next.Threshold}
+		v := Validator{AllowedAddresses: addressSet(policy.Addresses), Threshold: policy.Threshold}
 		if _, err := v.VerifyConsensusParamsUpdate(su.Update, su.AuthorityJWS); err != nil {
 			return c, fmt.Errorf("authority history: epoch %d: %w", epoch, err)
 		}
@@ -189,21 +224,34 @@ func (c AuthorityChain) Extend(from uint64, updates []SignedConsensusUpdate) (Au
 		if err != nil {
 			return c, fmt.Errorf("authority history: epoch %d: %w", epoch, err)
 		}
-		if next.Threshold != 0 && normalized.AuthorityThreshold == 0 {
+		if policy.Threshold != 0 && normalized.AuthorityThreshold == 0 {
 			return c, fmt.Errorf("authority history: epoch %d: update omits authority_threshold after it was set", epoch)
 		}
-		if next.OperationsAddresses != nil && normalized.OperationsAuthorityAddresses == nil {
+		if policy.HasOperations && normalized.OperationsAuthorityAddresses == nil {
 			return c, fmt.Errorf("authority history: epoch %d: update omits operations_authority_addresses after it was set", epoch)
 		}
-		next.Addresses = slices.Clone(normalized.AuthorityAddresses)
-		if normalized.AuthorityThreshold != 0 {
-			next.Threshold = normalized.AuthorityThreshold
+		idx := epoch - c.Anchor.Epoch
+		// Cache only a contiguous prefix. A legacy chain extended directly
+		// at its tip stays hash-only until a full replay.
+		if idx == uint64(len(next.PriorPolicies)) {
+			policy.Addresses = slices.Clone(policy.Addresses)
+			next.PriorPolicies = append(next.PriorPolicies, policy)
 		}
-		if normalized.OperationsAuthorityAddresses != nil {
-			next.OperationsAddresses = slices.Clone(normalized.OperationsAuthorityAddresses)
+		policy = epochPolicy{normalized.AuthorityAddresses, normalized.AuthorityThreshold, normalized.OperationsAuthorityAddresses != nil}
+		if epoch < c.Epoch {
+			if known := c.UpdateHashes[idx]; known != hash {
+				return c, fmt.Errorf("%w: epoch %d verified %s, served %s", ErrAuthorityFork, epoch, known, hash)
+			}
+			continue
 		}
+		next.Addresses = normalized.AuthorityAddresses
+		next.Threshold = normalized.AuthorityThreshold
+		next.OperationsAddresses = normalized.OperationsAuthorityAddresses
 		next.UpdateHashes = append(next.UpdateHashes, hash)
 		next.Epoch++
+	}
+	if len(next.PriorPolicies) != len(next.UpdateHashes) {
+		next.PriorPolicies = nil // a lagging reply cannot reconstruct the whole legacy chain
 	}
 	return next, nil
 }

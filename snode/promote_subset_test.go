@@ -16,6 +16,7 @@ import (
 	"github.com/housegate/housegate/pkg/replay/payloadexec"
 
 	"github.com/sentioxyz/arbiter-core"
+	"github.com/sentioxyz/arbiter-core/dataplane/ddl"
 	"github.com/sentioxyz/arbiter-core/wire"
 )
 
@@ -116,7 +117,7 @@ func (f *subsetFixture) promote(ctx context.Context, role *Role, cmd arbiter.Pro
 	if err != nil {
 		return err
 	}
-	return role.handlePromote(ctx, wire.PromoteToPB(cmd), jws, false)
+	return role.handlePromote(ctx, wire.PromoteToPB(cmd), jws, nil)
 }
 
 // assertSafeHoldsExactly asserts that hg_safe holds exactly the rows of the
@@ -251,11 +252,11 @@ func (c *hookConn) alters() []string {
 }
 
 func isAttachFromUnsafe(role *Role, query string) bool {
-	return strings.Contains(query, " ATTACH PARTITION ") && strings.HasSuffix(query, " FROM "+role.cfg.UnsafeDatabase+"."+CHTableName(promoteSchema().TableID))
+	return strings.Contains(query, " ATTACH PARTITION ") && strings.HasSuffix(query, " FROM "+ddl.QualifiedName(role.cfg.UnsafeDatabase, CHTableName(promoteSchema().TableID)))
 }
 
 func isPromoteDropPart(role *Role, query string) bool {
-	return strings.HasPrefix(query, "ALTER TABLE "+role.cfg.PromoteDatabase+".") && strings.Contains(query, " DROP PART '")
+	return strings.HasPrefix(query, "ALTER TABLE "+ddl.QuoteIdent(role.cfg.PromoteDatabase)+".") && strings.Contains(query, " DROP PART '")
 }
 
 func isPromoteScan(role *Role, query string) bool {
@@ -667,9 +668,9 @@ func TestHandlePromote_WholePartitionStatementsArePinned(t *testing.T) {
 		t.Fatalf("second promotion: %v", err)
 	}
 	f.assertSafeHoldsExactly(t, ctx, 0, 1)
-	promote := f.role.cfg.PromoteDatabase + "." + f.table()
-	safe := f.role.cfg.SafeDatabase + "." + f.table()
-	unsafe := f.role.cfg.UnsafeDatabase + "." + f.table()
+	promote := ddl.QualifiedName(f.role.cfg.PromoteDatabase, f.table())
+	safe := ddl.QualifiedName(f.role.cfg.SafeDatabase, f.table())
+	unsafe := ddl.QualifiedName(f.role.cfg.UnsafeDatabase, f.table())
 	want := []string{
 		"ALTER TABLE " + promote + " ATTACH PARTITION 'p0' FROM " + unsafe,
 		"ALTER TABLE " + safe + " REPLACE PARTITION 'p0' FROM " + promote,
@@ -686,7 +687,7 @@ func TestHandlePromote_WholePartitionStatementsArePinned(t *testing.T) {
 }
 
 func isPromoteDropPartition(role *Role, query string) bool {
-	return strings.HasPrefix(query, "ALTER TABLE "+role.cfg.PromoteDatabase+".") && strings.Contains(query, " DROP PARTITION ")
+	return strings.HasPrefix(query, "ALTER TABLE "+ddl.QuoteIdent(role.cfg.PromoteDatabase)+".") && strings.Contains(query, " DROP PARTITION ")
 }
 
 // newBasedSubsetFixture publishes and cleans statement 0, so the safe base is
@@ -800,10 +801,10 @@ func TestHandlePromote_SubsetRedeliveryAfterFailedShadowCleanupConverges(t *test
 				t.Fatalf("redelivery: %v", err)
 			}
 			alters := recorder.alters()
-			promote := f.role.cfg.PromoteDatabase + "." + f.table()
+			promote := ddl.QualifiedName(f.role.cfg.PromoteDatabase, f.table())
 			wantPrefix := []string{
 				"ALTER TABLE " + promote + " DROP PARTITION 'p0'",
-				"ALTER TABLE " + promote + " ATTACH PARTITION 'p0' FROM " + f.role.cfg.SafeDatabase + "." + f.table(),
+				"ALTER TABLE " + promote + " ATTACH PARTITION 'p0' FROM " + ddl.QualifiedName(f.role.cfg.SafeDatabase, f.table()),
 			}
 			if len(alters) < 2 || !slices.Equal(alters[:2], wantPrefix) {
 				t.Fatalf("redelivery must wipe the leftover shadow first: %q", alters)
