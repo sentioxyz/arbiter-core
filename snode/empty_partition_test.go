@@ -71,8 +71,7 @@ func TestPromotion_EmptyStringPartitionIsAckedAndPromoted(t *testing.T) {
 
 	// A settle of the same promotion answers from the journal (its shadow
 	// drop quotes p_ too).
-	settle := &pb.PromotionCommand{Cmd: promotion.Cmd, AuthorityJws: promotion.AuthorityJws, Settle: true}
-	if err := role.dispatchPromotionCommand(ctx, settle); err != nil {
+	if err := settle(t, ctx, role, signer, cmd); err != nil {
 		t.Fatalf("settle of the p_ promotion: %v", err)
 	}
 }

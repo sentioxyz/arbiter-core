@@ -43,7 +43,7 @@ require (
 	github.com/go-faster/errors v0.8.0 // indirect
 	github.com/google/uuid v1.6.0
 	github.com/holiman/uint256 v1.3.2 // indirect
-	github.com/housegate/housegate v0.37.1-0.20261213153055-32bb45cd51f0
+	github.com/housegate/housegate v0.37.1-0.20261214014811-a12c536aa8f9
 	github.com/klauspost/compress v1.20.4 // indirect
 	github.com/klauspost/cpuid/v2 v2.2.9 // indirect
 	github.com/paulmach/orb v0.14.0 // indirect
