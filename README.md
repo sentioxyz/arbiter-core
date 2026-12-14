@@ -57,7 +57,7 @@ repositories must declare both modules and pin their source revisions:
 bazel_dep(name = "arbiter_core")
 bazel_dep(
     name = "housegate",
-    version = "0.37.1-0.20261214014811-a12c536aa8f9",
+    version = "0.37.1-0.20261214015503-b6a23b710d4b",
 )
 
 git_override(
@@ -67,8 +67,8 @@ git_override(
 )
 git_override(
     module_name = "housegate",
-    # Resolved Housegate v0.37.1-0.20261214014811-a12c536aa8f9; source is pinned by the commit below.
-    commit = "a12c536aa8f9c3749f35a68c33f586950cd4efc2",
+    # Resolved Housegate v0.37.1-0.20261214015503-b6a23b710d4b; source is pinned by the commit below.
+    commit = "b6a23b710d4b47f4bd9b2037d3f26f7b72fa1c38",
     remote = "https://github.com/housegate/housegate",
 )
 ```

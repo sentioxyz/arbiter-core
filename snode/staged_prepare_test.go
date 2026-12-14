@@ -376,3 +376,20 @@ func TestPrepareLocalStatementRefusesInvalidNonceBeforeWrite(t *testing.T) {
 		t.Fatalf("invalid nonce error = %v", err)
 	}
 }
+
+func TestLegacyPrepareNonceRequiresExactRecoveryEnvelope(t *testing.T) {
+	req := stagedRequest([]byte("legacy"))
+	req.Envelope.StatementID.ClientNonce = "old nonce"
+	if req.validPrepareNonce() {
+		t.Fatal("new request accepted a legacy nonce")
+	}
+	original := req.Envelope
+	req.sequencedLegacy = &original
+	if !req.validPrepareNonce() {
+		t.Fatal("confirmed legacy preparation refused")
+	}
+	req.Envelope.SQL += " "
+	if req.validPrepareNonce() {
+		t.Fatal("changed request reused recovery authorization")
+	}
+}
