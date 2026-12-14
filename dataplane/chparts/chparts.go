@@ -15,6 +15,8 @@ import (
 
 	"github.com/housegate/housegate/pkg/replay/chexec"
 	"github.com/housegate/housegate/pkg/replay/payloadexec"
+
+	"github.com/sentioxyz/arbiter-core/dataplane/ddl"
 )
 
 // Part is one active part as system.parts lists it: name, partition_id,
@@ -81,7 +83,7 @@ func PartsInLogicalPartition(parts []Part, sch payloadexec.TableSchema, partitio
 // QuotePartition renders a logical partition id as the partition expression
 // of an ALTER TABLE or RESTORE statement: tuple() for an unpartitioned table,
 // else the single-quoted, escaped value. The value may be empty: a String
-// partition key's empty value is partition p_, which '' selects exactly
+// partition key's empty value is partition p_, which the empty string literal selects exactly
 // (arbiter-core#84; measured on ClickHouse 25.8 and 26.8).
 func QuotePartition(sch payloadexec.TableSchema, partitionID string) (string, error) {
 	if sch.PartitionBy == "" {
@@ -118,7 +120,7 @@ func DropPartitionIfPresent(ctx context.Context, conn clickhouse.Conn, db, table
 	if err != nil {
 		return false, err
 	}
-	query := fmt.Sprintf("ALTER TABLE %s.%s DROP PARTITION %s", db, table, partition)
+	query := fmt.Sprintf("ALTER TABLE %s DROP PARTITION %s", ddl.QualifiedName(db, table), partition)
 	if err := conn.Exec(ctx, query); err != nil {
 		return false, fmt.Errorf("%s: %w", query, err)
 	}

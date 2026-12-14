@@ -11,6 +11,7 @@ import (
 
 	"github.com/sentioxyz/arbiter-core"
 	"github.com/sentioxyz/arbiter-core/dataplane/chparts"
+	"github.com/sentioxyz/arbiter-core/dataplane/ddl"
 )
 
 // ErrPromoteTableMissing means the protocol-owned hg_promote table does not
@@ -29,8 +30,8 @@ func (r *Role) buildAndReplace(ctx context.Context, cmd arbiter.PromoteSafeParti
 		return "", safePartMappings{}, err
 	}
 	table := CHTableName(cmd.TableID)
-	safe := r.cfg.SafeDatabase + "." + table
-	promote := r.cfg.PromoteDatabase + "." + table
+	safe := ddl.QualifiedName(r.cfg.SafeDatabase, table)
+	promote := ddl.QualifiedName(r.cfg.PromoteDatabase, table)
 	partition, err := quotePartition(sch, cmd.PartitionID)
 	if err != nil {
 		return "", safePartMappings{}, err
@@ -96,7 +97,7 @@ func (r *Role) buildAndReplace(ctx context.Context, cmd arbiter.PromoteSafeParti
 	if err := r.dropPartitionIfPresent(ctx, r.cfg.PromoteDatabase, table, sch, cmd.PartitionID, partition); err != nil {
 		return "", safePartMappings{}, err
 	}
-	mappings, err := r.safeMappings(ctx, safe, table, sch, cmd, post)
+	mappings, err := r.safeMappings(ctx, table, sch, cmd, post)
 	if err != nil {
 		return "", safePartMappings{}, err
 	}
@@ -121,7 +122,6 @@ func (r *Role) reconcilePromotionIntent(ctx context.Context, cmd arbiter.Promote
 		return "", safePartMappings{}, false, err
 	}
 	table := CHTableName(cmd.TableID)
-	safe := r.cfg.SafeDatabase + "." + table
 	partition, err := quotePartition(sch, cmd.PartitionID)
 	if err != nil {
 		return "", safePartMappings{}, false, err
@@ -143,7 +143,7 @@ func (r *Role) reconcilePromotionIntent(ctx context.Context, cmd arbiter.Promote
 	if err := r.dropPartitionIfPresent(ctx, r.cfg.PromoteDatabase, table, sch, cmd.PartitionID, partition); err != nil {
 		return "", safePartMappings{}, false, err
 	}
-	mappings, err := r.safeMappings(ctx, safe, table, sch, cmd, post)
+	mappings, err := r.safeMappings(ctx, table, sch, cmd, post)
 	if err != nil {
 		return "", safePartMappings{}, false, err
 	}
@@ -308,7 +308,7 @@ func (r *Role) prepareShadow(ctx context.Context, cmd arbiter.PromoteSafePartiti
 // are a strict subset and attachCandidateSubset attaches the partition and
 // drops every part that is not a candidate.
 func (r *Role) attachCandidateParts(ctx context.Context, cmd arbiter.PromoteSafePartition, sch payloadexec.TableSchema, table, promote, partitionSQL string) error {
-	unsafe := r.cfg.UnsafeDatabase + "." + table
+	unsafe := ddl.QualifiedName(r.cfg.UnsafeDatabase, table)
 	if ok, err := r.candidatesCoverUnsafePartition(ctx, cmd, sch, table); err != nil {
 		return err
 	} else if ok {

@@ -6,6 +6,8 @@ import (
 	"fmt"
 
 	"github.com/housegate/housegate/pkg/replay/payloadexec"
+
+	"github.com/sentioxyz/arbiter-core/dataplane/ddl"
 )
 
 // LookupPreparedStatement returns a prepared result only after any durable
@@ -178,9 +180,8 @@ func (r *Role) runAbort(ctx context.Context, rec intakeRecord, schema payloadexe
 			return rec, err
 		}
 		err := r.exec(ctx, fmt.Sprintf(
-			"ALTER TABLE %s.%s DROP PART '%s'",
-			r.cfg.UnsafeDatabase,
-			table,
+			"ALTER TABLE %s DROP PART '%s'",
+			ddl.QualifiedName(r.cfg.UnsafeDatabase, table),
 			escapeSQLString(name),
 		))
 		if err != nil && !isMissingPartErr(err) {

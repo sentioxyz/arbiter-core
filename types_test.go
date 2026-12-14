@@ -2,8 +2,20 @@ package arbiter
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 )
+
+func TestValidClientNonce(t *testing.T) {
+	for _, n := range []string{"", "1:n", "a b", "a\x00b", "a\x7f", "é", strings.Repeat("n", 129)} {
+		if ValidClientNonce(n) {
+			t.Errorf("accepted invalid nonce %q", n)
+		}
+	}
+	if !ValidClientNonce(strings.Repeat("!~", 64)) {
+		t.Fatal("rejected 128 visible bytes")
+	}
+}
 
 func TestStatementIDString(t *testing.T) {
 	got := StatementIDString("0xAbCd000000000000000000000000000000000001", 42, "n-7")

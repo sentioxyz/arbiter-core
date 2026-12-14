@@ -17,7 +17,7 @@ const (
 	RulesV2 uint32 = 2
 	// LatestRulesVersion is the highest version this binary implements. A
 	// consensus update may not raise the parameter above it.
-	LatestRulesVersion = RulesV3
+	LatestRulesVersion = RulesV4
 )
 
 // EffectiveRulesVersion maps the consensus parameter to the rules version it
@@ -39,16 +39,17 @@ func ValidRulesVersionParam(param uint32) bool {
 
 // AdmitDeclaredSchema applies the schema half of the admission rules the
 // consensus parameter selects. Callers validate the parameter first
-// (ValidRulesVersionParam); a version above v3 is not reachable and is
-// judged by v3, the widest rules this binary has.
+// (ValidRulesVersionParam).
 func AdmitDeclaredSchema(rulesParam uint32, networkID, key, hash, schemaJSON string) *Refusal {
 	switch EffectiveRulesVersion(rulesParam) {
 	case RulesV1:
 		return AdmitDeclaredSchemaV1(networkID, key, hash, schemaJSON)
 	case RulesV2:
 		return AdmitDeclaredSchemaV2(networkID, key, hash, schemaJSON)
+	case RulesV3:
+		return AdmitDeclaredSchemaV3(networkID, key, hash, schemaJSON)
 	}
-	return AdmitDeclaredSchemaV3(networkID, key, hash, schemaJSON)
+	return AdmitDeclaredSchemaV4(networkID, key, hash, schemaJSON)
 }
 
 // v2PlainAdditions are the plain (non-wrapped) types admission rules v2 adds

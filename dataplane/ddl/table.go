@@ -168,9 +168,12 @@ func DropTableFor(ctx context.Context, conn clickhouse.Conn, p Pinned, tableID s
 	if err := s.validate(); err != nil {
 		return err
 	}
+	if err := validateKeeperTableID(tableID); err != nil {
+		return err
+	}
 	table := CHTableName(tableID)
 	for _, database := range []string{p.PromoteDB, p.SafeDB, p.UnsafeDB} {
-		if err := conn.Exec(ctx, fmt.Sprintf("DROP TABLE IF EXISTS %s.%s SYNC", quoteIdent(database), quoteIdent(table))); err != nil {
+		if err := conn.Exec(ctx, fmt.Sprintf("DROP TABLE IF EXISTS %s.%s SYNC", QuoteIdent(database), QuoteIdent(table))); err != nil {
 			return fmt.Errorf("ddl: drop %s.%s: %w", database, table, err)
 		}
 	}
@@ -198,6 +201,9 @@ func KeeperReplicasAt(ctx context.Context, conn clickhouse.Conn, keeperShardID u
 	if err := s.validate(); err != nil {
 		return nil, err
 	}
+	if err := validateKeeperTableID(tableID); err != nil {
+		return nil, err
+	}
 	return keeperChildren(ctx, conn, ZooKeeperPathFor(keeperShardID, tableID, s)+"/replicas")
 }
 
@@ -222,10 +228,16 @@ func DropReplicaAt(ctx context.Context, conn clickhouse.Conn, keeperShardID uint
 	if err := s.validate(); err != nil {
 		return err
 	}
+	if err := validateKeeperTableID(tableID); err != nil {
+		return err
+	}
 	return dropReplicaAtPath(ctx, conn, ZooKeeperPathFor(keeperShardID, tableID, s), replica)
 }
 
 func dropReplicaAtPath(ctx context.Context, conn clickhouse.Conn, path, replica string) error {
+	if err := validateKeeperSegment(replica); err != nil {
+		return err
+	}
 	if err := conn.Exec(ctx, fmt.Sprintf("SYSTEM DROP REPLICA %s FROM ZKPATH %s", quoteLiteral(replica), quoteLiteral(path))); err != nil {
 		return fmt.Errorf("ddl: drop replica %s from %s: %w", replica, path, err)
 	}
@@ -297,7 +309,7 @@ func keeperChildren(ctx context.Context, conn clickhouse.Conn, path string) ([]s
 // points issue identical CREATE DATABASE DDL.
 func ensureDatabases(ctx context.Context, conn clickhouse.Conn, p Pinned) error {
 	for _, database := range []string{p.UnsafeDB, p.SafeDB, p.PromoteDB} {
-		if err := conn.Exec(ctx, "CREATE DATABASE IF NOT EXISTS "+quoteIdent(database)); err != nil {
+		if err := conn.Exec(ctx, "CREATE DATABASE IF NOT EXISTS "+QuoteIdent(database)); err != nil {
 			return fmt.Errorf("ddl: create database %s: %w", database, err)
 		}
 	}
@@ -311,7 +323,7 @@ func validatePinned(conn clickhouse.Conn, p Pinned) error {
 	if p.UnsafeDB == "" || p.SafeDB == "" || p.PromoteDB == "" || p.NodeID == "" {
 		return errors.New("ddl: Pinned needs UnsafeDB, SafeDB, PromoteDB and NodeID")
 	}
-	return nil
+	return validateKeeperSegment(p.NodeID)
 }
 
 func clickHouseCode(err error) int32 {
@@ -328,6 +340,12 @@ func clickHouseCode(err error) int32 {
 // or table is not active. A same-identity owner rebuild fences the lost
 // ClickHouse with it before SYSTEM DROP REPLICA (plan S3-D clarification K54).
 func ReplicaIsActive(ctx context.Context, conn clickhouse.Conn, p Pinned, tableID, replica string) (bool, error) {
+	if err := validateKeeperTableID(tableID); err != nil {
+		return false, err
+	}
+	if err := validateKeeperSegment(replica); err != nil {
+		return false, err
+	}
 	path := ZooKeeperPath(p, tableID) + "/replicas/" + replica
 	var n uint64
 	if err := conn.QueryRow(ctx, `SELECT count() FROM system.zookeeper WHERE path = ? AND name = 'is_active'`, path).Scan(&n); err != nil {

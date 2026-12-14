@@ -14,10 +14,13 @@ import (
 const credentialsIndex = `{"format":"si-backup-index-v1","owner_indexer_id":7,"name":"20261015T000000Z-full","kind":"full","chain_length":1,` +
 	`"tables":[{"physical_table":"dex__swaps","incarnation_seq":0,"parts":[{"name":"p_1_1_0","partition_id":"p_2026","phys_hash":"4adff322bb8fd41ea3d90f10b04424fb","rows":3}]}]}`
 
-// indexOnlyConn answers the index read with credentialsIndex and every other
-// query with no rows, so a Fetch restores and then misses the part.
+// indexOnlyConn answers the index read with credentialsIndex and a full
+// descriptor, then no rows, so a Fetch restores and then misses the part.
 func indexOnlyConn() *fakeConn {
 	return &fakeConn{rows: func(query string, _ []any) ([][]any, error) {
+		if strings.Contains(query, "/.backup'") {
+			return [][]any{{"<config><contents/></config>"}}, nil
+		}
 		if strings.HasPrefix(query, "SELECT _file, * FROM s3(") {
 			return [][]any{{"20261015T000000Z-full.index.json", credentialsIndex}}, nil
 		}
@@ -103,10 +106,10 @@ func TestRestoreCredentialsErrorFailsTheFetch(t *testing.T) {
 	}
 }
 
-// TestRestoreWithoutCredentialsIsUnchanged: without RestoreConfig.Credentials
-// the static key pair renders exactly objstore.RestoreSQL and opens no
+// TestRestoreWithoutCredentialsPinsFullBackup: without RestoreConfig.Credentials
+// the static key pair pins a full backup and opens no
 // named collection, and the config prints as before.
-func TestRestoreWithoutCredentialsIsUnchanged(t *testing.T) {
+func TestRestoreWithoutCredentialsPinsFullBackup(t *testing.T) {
 	// Given
 	cfg := RestoreConfig{Endpoint: "http://si-minio:9000", Bucket: "si-replica", AccessKeyID: "AKIDSTATIC0001", Secret: "static-secret-0001"}
 	conn := indexOnlyConn()
@@ -124,6 +127,7 @@ func TestRestoreWithoutCredentialsIsUnchanged(t *testing.T) {
 	}
 	creds := objstore.Credentials{AccessKeyID: cfg.AccessKeyID, SecretAccessKey: cfg.Secret}
 	want := "exec " + objstore.RestoreSQL(bucket, 7, "20261015T000000Z-full", "dex__swaps", "PARTITIONS '2026'", objstore.Scratch{Database: "hg_rstage", Table: "member-a_0011aabb_4_r"}, creds)
+	want += " SETTINGS create_table = 'must-exist', base_backup = Null"
 	if got := conn.matching("exec RESTORE "); len(got) != 1 || got[0] != want {
 		t.Fatalf("RESTORE = %q, want [%q]", got, want)
 	}
@@ -143,6 +147,12 @@ func TestRestoreOfADifferentialPassesItsFullAsBase(t *testing.T) {
 	index := `{"format":"si-backup-index-v1","owner_indexer_id":7,"name":"20261016T000000Z-incr","kind":"incr","base":"20261015T000000Z-full","chain_length":2,` +
 		`"tables":[{"physical_table":"dex__swaps","incarnation_seq":0,"parts":[{"name":"p_1_1_0","partition_id":"p_2026","phys_hash":"4adff322bb8fd41ea3d90f10b04424fb","rows":3}]}]}`
 	conn := &fakeConn{rows: func(query string, _ []any) ([][]any, error) {
+		if strings.Contains(query, "-incr/.backup'") {
+			return [][]any{{"<config><base_backup>S3(si_backup_1794882072_0123456789abcdef, 'owner-7/20261015T000000Z-full/')</base_backup><contents/></config>"}}, nil
+		}
+		if strings.Contains(query, "-full/.backup'") {
+			return [][]any{{"<config><contents/></config>"}}, nil
+		}
 		if strings.HasPrefix(query, "SELECT _file, * FROM s3(") {
 			return [][]any{{"20261016T000000Z-incr.index.json", index}}, nil
 		}
@@ -157,7 +167,7 @@ func TestRestoreOfADifferentialPassesItsFullAsBase(t *testing.T) {
 
 	// Then
 	restores := conn.matching("exec RESTORE ")
-	if len(restores) != 1 || !strings.Contains(restores[0], "'owner-7/20261016T000000Z-incr/') SETTINGS base_backup = S3(si_backup_") ||
+	if len(restores) != 1 || !strings.Contains(restores[0], "'owner-7/20261016T000000Z-incr/') SETTINGS create_table = 'must-exist', base_backup = S3(si_backup_") ||
 		!strings.HasSuffix(restores[0], ", 'owner-7/20261015T000000Z-full/')") {
 		t.Fatalf("RESTORE = %q, want the differential with its full as base_backup", restores)
 	}

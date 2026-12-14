@@ -104,7 +104,7 @@ func checkMemberPinned(m MemberPinned) error {
 	if m.StoragePolicy != "" && !storagePolicyPattern.MatchString(m.StoragePolicy) {
 		return fmt.Errorf("ddl: MemberPinned.StoragePolicy %q must be a ClickHouse storage policy name ([A-Za-z0-9_]+)", m.StoragePolicy)
 	}
-	return nil
+	return validateKeeperSegment(m.NodeID)
 }
 
 func validateMember(conn clickhouse.Conn, m MemberPinned) error {
@@ -219,7 +219,7 @@ func EnsureMemberDatabases(ctx context.Context, conn clickhouse.Conn, m MemberPi
 		return err
 	}
 	for _, database := range []string{m.ReplicaDB, m.StageDB} {
-		if err := conn.Exec(ctx, "CREATE DATABASE IF NOT EXISTS "+quoteIdent(database)); err != nil {
+		if err := conn.Exec(ctx, "CREATE DATABASE IF NOT EXISTS "+QuoteIdent(database)); err != nil {
 			return fmt.Errorf("ddl: create database %s: %w", database, err)
 		}
 	}
@@ -259,7 +259,7 @@ func DropCopyTable(ctx context.Context, conn clickhouse.Conn, m MemberPinned, ta
 	if table == "" {
 		return errors.New("ddl: DropCopyTable needs a table name")
 	}
-	if err := conn.Exec(ctx, fmt.Sprintf("DROP TABLE IF EXISTS %s.%s SYNC", quoteIdent(m.ReplicaDB), quoteIdent(table))); err != nil {
+	if err := conn.Exec(ctx, fmt.Sprintf("DROP TABLE IF EXISTS %s.%s SYNC", QuoteIdent(m.ReplicaDB), QuoteIdent(table))); err != nil {
 		return fmt.Errorf("ddl: drop %s.%s: %w", m.ReplicaDB, table, err)
 	}
 	return nil

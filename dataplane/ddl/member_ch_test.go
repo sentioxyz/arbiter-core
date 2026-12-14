@@ -29,7 +29,7 @@ func dropMemberDatabasesSync(t *testing.T, conn clickhouse.Conn, m MemberPinned)
 	t.Helper()
 	t.Cleanup(func() {
 		for _, db := range []string{m.MemberUnsafeDB, m.ReplicaDB, m.StageDB} {
-			_ = conn.Exec(context.Background(), "DROP DATABASE IF EXISTS "+quoteIdent(db)+" SYNC")
+			_ = conn.Exec(context.Background(), "DROP DATABASE IF EXISTS "+QuoteIdent(db)+" SYNC")
 		}
 	})
 }
@@ -120,7 +120,7 @@ func TestEnsureCopyCreatesAndVerifiesTheCopy(t *testing.T) {
 		!strings.Contains(engineFull, "SETTINGS max_bytes_to_merge_at_max_space_in_pool = 0, storage_policy = 'default'") {
 		t.Fatalf("copy engine %q comment %q engine_full %q", engine, comment, engineFull)
 	}
-	if err := conn.Exec(ctx, fmt.Sprintf("ALTER TABLE %s.`db__t__i7` MODIFY COMMENT 'hg_incarnation=8'", quoteIdent(m.ReplicaDB))); err != nil {
+	if err := conn.Exec(ctx, fmt.Sprintf("ALTER TABLE %s.`db__t__i7` MODIFY COMMENT 'hg_incarnation=8'", QuoteIdent(m.ReplicaDB))); err != nil {
 		t.Fatal(err)
 	}
 	if err := EnsureCopy(ctx, conn, m, goldenSchema(), 7); !errors.Is(err, ErrProtocolTableDrift) || !strings.Contains(err.Error(), "comment") {
@@ -181,8 +181,8 @@ func TestListMemberTablesNeverListsTheStageDatabase(t *testing.T) {
 	// The admin-made stand-in for Plan S3-E1's replica (plain MergeTree: no
 	// Keeper needed), and scratch tables of this node and of another one.
 	for _, sql := range []string{
-		"CREATE DATABASE IF NOT EXISTS " + quoteIdent(m.MemberUnsafeDB),
-		fmt.Sprintf("CREATE TABLE %s.`db__t` (x UInt8) ENGINE = MergeTree ORDER BY x", quoteIdent(m.MemberUnsafeDB)),
+		"CREATE DATABASE IF NOT EXISTS " + QuoteIdent(m.MemberUnsafeDB),
+		fmt.Sprintf("CREATE TABLE %s.`db__t` (x UInt8) ENGINE = MergeTree ORDER BY x", QuoteIdent(m.MemberUnsafeDB)),
 	} {
 		if err := conn.Exec(ctx, sql); err != nil {
 			t.Fatal(err)
@@ -233,7 +233,7 @@ func TestAttachPartitionFromAScratchIntoACopySucceeds(t *testing.T) {
 	if err := EnsureCopy(ctx, conn, m, goldenSchema(), 7); err != nil {
 		t.Fatal(err)
 	}
-	copyTable := quoteIdent(m.ReplicaDB) + ".`db__t__i7`"
+	copyTable := QuoteIdent(m.ReplicaDB) + ".`db__t__i7`"
 	var want []string
 	for n, rows := range []string{
 		"('" + strings.Repeat("a", 32) + "', 'a', 1), ('" + strings.Repeat("b", 32) + "', 'a', 2)",
@@ -246,7 +246,7 @@ func TestAttachPartitionFromAScratchIntoACopySucceeds(t *testing.T) {
 		if err := conn.Exec(ctx, scratch.SQL()); err != nil {
 			t.Fatalf("create scratch %s: %v", scratch.Table, err)
 		}
-		qualifiedScratch := quoteIdent(m.StageDB) + "." + quoteIdent(scratch.Table)
+		qualifiedScratch := QuoteIdent(m.StageDB) + "." + QuoteIdent(scratch.Table)
 		if err := conn.Exec(ctx, "INSERT INTO "+qualifiedScratch+" (`_hg_row_id`, `p`, `v`) VALUES "+rows); err != nil {
 			t.Fatal(err)
 		}

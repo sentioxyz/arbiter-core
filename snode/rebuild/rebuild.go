@@ -149,6 +149,9 @@ func Rebuild(ctx context.Context, cfg Config, conn clickhouse.Conn, in Inputs, s
 	if err := cfg.check(); err != nil {
 		return Report{}, err
 	}
+	if indexed, ok := store.(*indexStore); ok {
+		store = indexed.withPinned(cfg.Pinned)
+	}
 	if !slices.Contains(in.Registry.QuarantinedIndexers, cfg.IndexerID) {
 		return Report{}, refuse(ErrRebuildNotQuarantined, cfg.IndexerID)
 	}
@@ -165,6 +168,15 @@ func Rebuild(ctx context.Context, cfg Config, conn clickhouse.Conn, in Inputs, s
 	tables, err := ownedTables(cfg, in.Registry)
 	if err != nil {
 		return Report{}, err
+	}
+	// Validate the whole set before a dry run scans it or the fence drops
+	// any replica. Per-table validation during CREATE would be too late.
+	schemas := make([]payloadexec.TableSchema, len(tables))
+	for i, table := range tables {
+		schemas[i] = table.Schema
+	}
+	if err := ddl.ValidatePhysicalTableNames(schemas); err != nil {
+		return Report{}, fmt.Errorf("rebuild: %w", err)
 	}
 	partitions := ownedPartitions(tables, in.States)
 	inventories := make([]snode.RebuiltSafeInventory, 0, len(partitions))
@@ -614,7 +626,7 @@ func dropScratches(ctx context.Context, conn clickhouse.Conn, db string) error {
 	}
 	rows.Close()
 	for _, n := range names {
-		if err := conn.Exec(ctx, fmt.Sprintf("DROP TABLE IF EXISTS `%s`.`%s` SYNC", db, n)); err != nil {
+		if err := conn.Exec(ctx, fmt.Sprintf("DROP TABLE IF EXISTS %s SYNC", ddl.QualifiedName(db, n))); err != nil {
 			return fmt.Errorf("rebuild %s: drop scratch %s.%s: %w", PhaseRestore, db, n, err)
 		}
 	}
@@ -635,7 +647,7 @@ func restorePartition(ctx context.Context, cfg Config, conn clickhouse.Conn, pl 
 	if err != nil {
 		return err
 	}
-	safe := fmt.Sprintf("`%s`.`%s`", cfg.Pinned.SafeDB, t.Physical)
+	safe := ddl.QualifiedName(cfg.Pinned.SafeDB, t.Physical)
 	var kept []string
 	for _, source := range []Source{SourceOwnUnsafe, SourceObjectStore} {
 		var group []arbiter.SafePartMapping
@@ -649,13 +661,13 @@ func restorePartition(ctx context.Context, cfg Config, conn clickhouse.Conn, pl 
 		}
 		*scratch++
 		name := fmt.Sprintf("%s%s%d", t.Physical, scratchMarker, *scratch)
-		qualified := fmt.Sprintf("`%s`.`%s`", cfg.Pinned.PromoteDB, name)
+		qualified := ddl.QualifiedName(cfg.Pinned.PromoteDB, name)
 		switch source {
 		case SourceOwnUnsafe:
 			if err := conn.Exec(ctx, fmt.Sprintf("CREATE TABLE %s AS %s", qualified, safe)); err != nil {
 				return fmt.Errorf("rebuild %s: create scratch %s: %w", PhaseRestore, qualified, err)
 			}
-			if err := conn.Exec(ctx, fmt.Sprintf("ALTER TABLE %s ATTACH PARTITION %s FROM `%s`.`%s`", qualified, quoted, cfg.Pinned.UnsafeDB, t.Physical)); err != nil {
+			if err := conn.Exec(ctx, fmt.Sprintf("ALTER TABLE %s ATTACH PARTITION %s FROM %s", qualified, quoted, ddl.QualifiedName(cfg.Pinned.UnsafeDB, t.Physical))); err != nil {
 				return fmt.Errorf("rebuild %s: attach %s partition %s from hg_unsafe: %w", PhaseRestore, t.TableID, partitionID, err)
 			}
 		case SourceObjectStore:

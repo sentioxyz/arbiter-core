@@ -19,6 +19,7 @@ import (
 
 	"github.com/sentioxyz/arbiter-core"
 	"github.com/sentioxyz/arbiter-core/dataplane"
+	"github.com/sentioxyz/arbiter-core/dataplane/ddl"
 	"github.com/sentioxyz/arbiter-core/dataplane/fspayload"
 	"github.com/sentioxyz/arbiter-core/wire"
 )
@@ -82,7 +83,7 @@ func createIntakeTable(t *testing.T, conn clickhouse.Conn, role *Role, schema pa
 	t.Helper()
 	table := CHTableName(schema.TableID)
 	db := role.cfg.UnsafeDatabase
-	qualified := db + "." + table
+	qualified := ddl.QualifiedName(db, table)
 	mustExecIntake(t, conn, "CREATE DATABASE IF NOT EXISTS "+db)
 	mustExecIntake(t, conn, "DROP TABLE IF EXISTS "+qualified)
 	mustExecIntake(t, conn, fmt.Sprintf(`

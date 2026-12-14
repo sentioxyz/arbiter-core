@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/housegate/housegate/pkg/replay/payloadexec"
 )
@@ -30,6 +32,9 @@ func CHTableName(tableID string) string {
 func ValidatePhysicalTableNames(tables []payloadexec.TableSchema) error {
 	owners := make(map[string]string, len(tables))
 	for _, table := range tables {
+		if err := validateKeeperTableID(table.TableID); err != nil {
+			return err
+		}
 		physical := CHTableName(table.TableID)
 		if previous, ok := owners[physical]; ok {
 			return fmt.Errorf("%w: logical table ids %q and %q both map to %q", ErrPhysicalTableNameCollision, previous, table.TableID, physical)
@@ -70,11 +75,28 @@ func (s KeeperScope) validate() error {
 	return nil
 }
 
+// D2 flattens dots to underscores. The result must stay one literal Keeper
+// segment, including after ClickHouse expands replication path macros.
+func validateKeeperTableID(id string) error {
+	return validateKeeperSegment(CHTableName(id))
+}
+
+func validateKeeperSegment(id string) error {
+	if id == "" || id == "." || id == ".." || !utf8.ValidString(id) || strings.ContainsAny(id, `/\{}`) || strings.IndexFunc(id, unicode.IsControl) >= 0 {
+		return fmt.Errorf("ddl: invalid Keeper path segment for %q", id)
+	}
+	return nil
+}
+
 // ZooKeeperPathFor is the replication path of tableID's hg_unsafe (or
 // hg_member_unsafe) table in scope s: /sentio/<shard>/unsafe/<CHTableName>
 // unscoped, /sentio/<shard>/unsafe_inc/<CHTableName>/<IncarnationSeq> scoped.
-// Every function that acts on a path refuses a scoped s with seq 0.
+// It returns an empty string for an invalid table or scope. Operations
+// validate before issuing SQL so they never act on an empty path.
 func ZooKeeperPathFor(keeperShardID uint32, tableID string, s KeeperScope) string {
+	if validateKeeperTableID(tableID) != nil || s.validate() != nil {
+		return ""
+	}
 	if s.Scoped {
 		return fmt.Sprintf("/sentio/%d/%s/%s/%d", keeperShardID, KeeperScopedUnsafeRoot, CHTableName(tableID), s.IncarnationSeq)
 	}
@@ -93,7 +115,15 @@ func ZooKeeperPath(p Pinned, tableID string) string {
 	return ZooKeeperPathFor(p.KeeperShardID, tableID, KeeperScope{})
 }
 
-func quoteIdent(id string) string {
+// QualifiedName joins two separately quoted ClickHouse identifiers for SQL.
+// Metadata lookups and chexec.ScanParts take raw names instead.
+func QualifiedName(database, table string) string {
+	return QuoteIdent(database) + "." + QuoteIdent(table)
+}
+
+// QuoteIdent quotes a single ClickHouse identifier, escaping backslashes
+// before backticks because the parser recognizes C-style escapes.
+func QuoteIdent(id string) string {
 	id = strings.ReplaceAll(id, `\`, `\\`)
 	id = strings.ReplaceAll(id, "`", "``")
 	return "`" + id + "`"

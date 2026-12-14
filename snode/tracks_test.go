@@ -180,8 +180,8 @@ func TestRejectedPartCleanupIsEchoedAndSigned(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got, want := conn.executed(), []string{
-		"ALTER TABLE hg_unsafe.db__t DROP PART 'all_1_1_0'",
-		"ALTER TABLE hg_unsafe.db__t DROP PART 'all_2_2_0'",
+		"ALTER TABLE `hg_unsafe`.`db__t` DROP PART 'all_1_1_0'",
+		"ALTER TABLE `hg_unsafe`.`db__t` DROP PART 'all_2_2_0'",
 	}; !slices.Equal(got, want) {
 		t.Fatalf("executed %q, want %q", got, want)
 	}
@@ -232,7 +232,7 @@ func TestRejectedPartCleanupFollowsTheOwnerCheck(t *testing.T) {
 			t.Fatalf("%s: %v", table, err)
 		}
 	}
-	if got, want := conn.executed(), []string{"ALTER TABLE hg_unsafe.db__mine DROP PART 'all_1_1_0'"}; !slices.Equal(got, want) {
+	if got, want := conn.executed(), []string{"ALTER TABLE `hg_unsafe`.`db__mine` DROP PART 'all_1_1_0'"}; !slices.Equal(got, want) {
 		t.Fatalf("executed %q, want %q", got, want)
 	}
 	_, _, cleanups := fake.sent()
@@ -266,8 +266,8 @@ func TestRejectedPartCleanupIgnoresThePartitionWatermark(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got, want := conn.executed(), []string{
-		"ALTER TABLE hg_unsafe.db__t DROP PART 'all_1_1_0'",
-		"ALTER TABLE hg_unsafe.db__t DROP PART 'all_2_2_0'",
+		"ALTER TABLE `hg_unsafe`.`db__t` DROP PART 'all_1_1_0'",
+		"ALTER TABLE `hg_unsafe`.`db__t` DROP PART 'all_2_2_0'",
 	}; !slices.Equal(got, want) {
 		t.Fatalf("executed %q, want %q", got, want)
 	}
@@ -519,7 +519,7 @@ func TestRejectedPartCleanupDropsAnUnrecordedPartWithoutTouchingTheSum(t *testin
 	if err := handleCleanupS(t, role, cleanup); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := conn.executed(), []string{"ALTER TABLE hg_unsafe.db__t DROP PART 'all_1_1_0'"}; !slices.Equal(got, want) {
+	if got, want := conn.executed(), []string{"ALTER TABLE `hg_unsafe`.`db__t` DROP PART 'all_1_1_0'"}; !slices.Equal(got, want) {
 		t.Fatalf("executed %q, want %q", got, want)
 	}
 	if _, _, cleanups := fake.sent(); len(cleanups) != 1 || cleanups[0].GetRejectedBlockSeq() != 12 {
@@ -551,7 +551,7 @@ func TestPromotionCleanupLeavesTheUnpromotedAccountingAlone(t *testing.T) {
 	if err := handleCleanupS(t, role, cleanup); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := conn.executed(), []string{"ALTER TABLE hg_unsafe.db__t DROP PART 'all_9_9_0'"}; !slices.Equal(got, want) {
+	if got, want := conn.executed(), []string{"ALTER TABLE `hg_unsafe`.`db__t` DROP PART 'all_9_9_0'"}; !slices.Equal(got, want) {
 		t.Fatalf("executed %q, want %q", got, want)
 	}
 	if got, err := role.PromotedUnsafeParts("db.t"); err != nil || len(got) != 0 {
@@ -579,7 +579,7 @@ func TestPromotionCleanupKeepsItsMidLoopEmptyPartNameError(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "empty part_name") {
 		t.Fatalf("err = %v, want the empty part_name failure", err)
 	}
-	if got, want := conn.executed(), []string{"ALTER TABLE hg_unsafe.db__t DROP PART 'all_1_1_0'"}; !slices.Equal(got, want) {
+	if got, want := conn.executed(), []string{"ALTER TABLE `hg_unsafe`.`db__t` DROP PART 'all_1_1_0'"}; !slices.Equal(got, want) {
 		t.Fatalf("executed %q, want %q: a promotion cleanup fails in the middle of its DROPs", got, want)
 	}
 	if _, _, cleanups := fake.sent(); len(cleanups) != 0 {
@@ -656,7 +656,7 @@ func TestSNodeRegistrationAdvertisesTrackManifests(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{arbiter.ClientLanesFeature, arbiter.TrackManifestsFeature, arbiter.Stage3Feature, "table_admission_rules_v2", "table_admission_rules_v3"}; !slices.Equal(legacy.GetFeatures(), want) {
+	if want := []string{arbiter.ClientLanesFeature, arbiter.TrackManifestsFeature, arbiter.Stage3Feature, "table_admission_rules_v2", "table_admission_rules_v3", "table_admission_rules_v4"}; !slices.Equal(legacy.GetFeatures(), want) {
 		t.Fatalf("unsigned SNode features = %v, want %v", legacy.GetFeatures(), want)
 	}
 	fake := &claimsFakeS{}
@@ -670,7 +670,7 @@ func TestSNodeRegistrationAdvertisesTrackManifests(t *testing.T) {
 		t.Fatal(err)
 	}
 	regs, _ := fake.registrations()
-	want := append(arbiter.LocalNodeFeatures(), arbiter.MembershipLeaseFeature, "table_admission_rules_v2", "table_admission_rules_v3")
+	want := append(arbiter.LocalNodeFeatures(), arbiter.MembershipLeaseFeature, "table_admission_rules_v2", "table_admission_rules_v3", "table_admission_rules_v4")
 	if len(regs) != 1 || !slices.Equal(regs[0].GetFeatures(), want) {
 		t.Fatalf("signing SNode registrations = %v, want features %v", regs, want)
 	}

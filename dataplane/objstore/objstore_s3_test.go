@@ -362,6 +362,21 @@ func TestS3_BackuperRunsAFullThenAnIncrementalBackup(t *testing.T) {
 	if n := createdBackups(t, env); n != 3 {
 		t.Fatalf("system.backups holds %d created backups of the owner, want 3", n)
 	}
+
+	// Restore an unchanged partition from the full base with the reader's
+	// credentials, even when the descriptor includes the writer's key pair.
+	namer, err := NewScratchNamer("objstore_chain_")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := RestoreAndGate(ctx, env.conn, GateInput{
+		Backup:   BackupRef{Bucket: env.bucket, Owner: env.owner, Name: incr.Name, Base: full.Name, Credentials: env.read},
+		Manifest: s, TableID: tbl.schema.TableID, PhysicalTable: tbl.physical, Schema: tbl.schema,
+		PartitionID: "p_p1", Scratch: namer.Next(),
+	})
+	if err != nil || !res.Complete || res.Reason != DrillVerified {
+		t.Fatalf("restore differential: complete=%t reason=%s err=%v", res.Complete, res.Reason, err)
+	}
 }
 
 func TestS3_BackuperNeverReusesABackupName(t *testing.T) {
@@ -458,7 +473,7 @@ func TestS3_RestoreAndGateKeepsOnlyTheManifestsPartsFromABackupAheadOfPublicatio
 	if len(res.Classification.Keep) != 2 || len(res.Classification.Drop) != 1 {
 		t.Fatalf("kept %v, dropped %v; want the two published parts kept and the later one dropped", res.Classification.Keep, res.Classification.Drop)
 	}
-	// RESTORE recreates the scratch from the backed-up CREATE, so it keeps
+	// The scratch created from the local schema must keep
 	// hg_safe's merge pin: no background merge changes the scratch's parts
 	// between the restore, the scan and the DROP PART.
 	var engine string

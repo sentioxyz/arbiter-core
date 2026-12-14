@@ -148,12 +148,13 @@ const (
 	OutcomeSplit       Outcome = "split"
 	OutcomeDoubled     Outcome = "doubled"
 	OutcomeForeign     Outcome = "foreign"
+	OutcomePeerForeign Outcome = "peer_foreign"
 	OutcomeMissed      Outcome = "missed"
 	OutcomeRefused     Outcome = "refused"
 	OutcomeUnreachable Outcome = "unreachable"
 )
 
-var outcomes = []Outcome{OutcomeKept, OutcomeRenameRace, OutcomeSplit, OutcomeDoubled, OutcomeForeign, OutcomeMissed, OutcomeRefused, OutcomeUnreachable}
+var outcomes = []Outcome{OutcomeKept, OutcomeRenameRace, OutcomeSplit, OutcomeDoubled, OutcomeForeign, OutcomePeerForeign, OutcomeMissed, OutcomeRefused, OutcomeUnreachable}
 
 // TableState is one ready copy as the journal sees it. Entry and SnapshotID
 // are the owner's journal entry once the copy holds exactly that manifest's
@@ -715,7 +716,8 @@ func (i *Installer) plan(snapshotID string, pass *tablePass, manifestParts map[s
 // pull is retried once from a clean scratch; a split, or a missed, refused or
 // unreachable fetch, moves to the next source; a part no source delivered is
 // deferred with a back-off (K35). It returns the scratch of the kept parts,
-// or, with foreign true, the scratch that held a foreign part.
+// or, with foreign true, a foreign scratch that warrants local quarantine.
+// An untrusted pool peer can only cause its own scratch to be rejected.
 func (i *Installer) fetchPart(ctx context.Context, owner uint64, c copyset.Copy, need replay.PartManifestEntry, remaining []string) (sources.Scratch, []keptPart, bool, error) {
 	dkey := deferKey(owner, c.TableKey, need)
 	if d := i.deferralOf(dkey); d != nil && i.d.Now().Before(d.until) {
@@ -748,6 +750,15 @@ func (i *Installer) fetchPart(ctx context.Context, owner uint64, c copyset.Copy,
 			if err != nil {
 				i.dropScratch(scratch)
 				return sources.Scratch{}, nil, false, err
+			}
+			if cls == gate.OutcomeForeign && src.Name() == sources.SourcePeerUnsafePull {
+				// A pooled peer serves many owners. Its unattached scratch
+				// says nothing about the integrity of this owner's copy.
+				i.dropScratch(scratch)
+				i.count(OutcomePeerForeign)
+				results = append(results, describe(src.Name(), string(cls), nil))
+				i.d.Logger.Warn("install: rejected a foreign peer scratch; trying the next source", "owner", owner, "table", c.TableKey, "part", need.PartName, "source", src.Name())
+				break
 			}
 			if cls == gate.OutcomeForeign {
 				i.count(OutcomeForeign)

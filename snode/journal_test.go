@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/sentioxyz/arbiter-core"
@@ -158,5 +159,25 @@ func overwriteIntakeRecordForTest(t *testing.T, journal *intakeJournal, rec inta
 	}
 	if err := os.WriteFile(journal.recordPath(rec.StatementID), data, 0o600); err != nil {
 		t.Fatalf("overwrite intake record: %v", err)
+	}
+}
+
+func TestIntakeJournalMaxNonce(t *testing.T) {
+	j, err := openIntakeJournal(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := arbiter.StatementID{ClientAccount: "0x" + strings.Repeat("a", 40), ClientLane: "1234567890123456", ClientSeq: ^uint64(0), ClientNonce: strings.Repeat("x", 128)}
+	rec := testRecord(id.Flat())
+	rec.Envelope.StatementID = id
+	if err := j.save(rec); err != nil {
+		t.Fatal(err)
+	}
+	got, ok, err := j.load(id.Flat())
+	if err != nil || !ok || got.StatementID != id.Flat() {
+		t.Fatalf("load: ok=%v err=%v", ok, err)
+	}
+	if name := filepath.Base(j.recordPath("a:1:x")); name != "613a313a78.json" {
+		t.Fatalf("legacy name changed: %v", name)
 	}
 }

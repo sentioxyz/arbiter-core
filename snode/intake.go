@@ -12,6 +12,7 @@ import (
 
 	"github.com/sentioxyz/arbiter-core"
 	"github.com/sentioxyz/arbiter-core/dataplane/chparts"
+	"github.com/sentioxyz/arbiter-core/dataplane/ddl"
 )
 
 // SubmitLocalStatement is the P1c one-shot compatibility wrapper. New callers
@@ -54,7 +55,7 @@ func (r *Role) insertRows(ctx context.Context, db, table string, rows []payloade
 	if len(rows) == 0 {
 		return nil
 	}
-	batch, err := r.d.Conn.PrepareBatch(ctx, "INSERT INTO "+db+"."+table)
+	batch, err := r.d.Conn.PrepareBatch(ctx, "INSERT INTO "+ddl.QualifiedName(db, table))
 	if err != nil {
 		return err
 	}

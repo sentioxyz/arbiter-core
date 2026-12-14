@@ -14,6 +14,7 @@ import (
 	"github.com/housegate/housegate/pkg/replay/payloadexec"
 
 	"github.com/sentioxyz/arbiter-core/dataplane/chparts"
+	"github.com/sentioxyz/arbiter-core/dataplane/ddl"
 )
 
 // literal single-quotes s as a ClickHouse string literal. Only URLs, paths
@@ -22,7 +23,7 @@ import (
 func literal(s string) string { return "'" + chparts.EscapeSQLString(s) + "'" }
 
 // ident backquotes a ClickHouse identifier.
-func ident(name string) string { return "`" + strings.ReplaceAll(name, "`", "``") + "`" }
+func ident(name string) string { return ddl.QuoteIdent(name) }
 
 // s3Endpoint is a BACKUP or RESTORE destination with a static key pair.
 func s3Endpoint(url string, c Credentials) string {
@@ -166,7 +167,7 @@ type Scratch struct {
 }
 
 // Qualified is the backquoted `<Database>`.`<Table>`.
-func (s Scratch) Qualified() string { return ident(s.Database) + "." + ident(s.Table) }
+func (s Scratch) Qualified() string { return ddl.QualifiedName(s.Database, s.Table) }
 
 // ScratchNamer hands out hg_rstage.<prefix><n>, n = 1, 2, ...
 type ScratchNamer struct {

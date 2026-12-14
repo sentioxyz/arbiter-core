@@ -282,7 +282,7 @@ func TestRefusedCodesAreFrozen(t *testing.T) {
 	want := []RefusedCode{
 		"dotted_id", "previous_incarnation_not_purged", "schema_decode", "table_id_mismatch",
 		"no_columns", "column_name", "reserved_column", "column_type", "non_canonical_type",
-		"partition_freeze", "schema_hash_mismatch", "physical_name_collision",
+		"partition_freeze", "schema_hash_mismatch", "physical_name_collision", "invalid_identifier",
 	}
 	if got := RefusedCodes(); !slices.Equal(got, want) {
 		t.Fatalf("RefusedCodes() = %q, want %q", got, want)

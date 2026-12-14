@@ -11,14 +11,19 @@ import (
 	"github.com/sentioxyz/arbiter-core/wire"
 )
 
-// handlePromote runs one promotion command. With settle false it applies the
-// promotion (today's path). With settle true, a leader in settle mode streamed
-// it (housegate spec 2026-10-14 §14; plan S3-D clarification K53): after the
-// same authorization, ownership check and partition lock it is answered from
-// this SNode's journal only (answerSettle) and never applied.
-func (r *Role) handlePromote(ctx context.Context, m *pb.PromoteSafePartition, jws string, settle bool) error {
+// handlePromote verifies the complete authorization before locking the
+// partition or touching the journal. A settle never applies the promotion.
+func (r *Role) handlePromote(ctx context.Context, m *pb.PromoteSafePartition, jws string, proof *pb.SettleTrackProof) error {
 	cmd := wire.PromoteFromPB(m)
-	if err := r.authorizePromotion(ctx, cmd, jws); err != nil {
+	if proof != nil {
+		if r.follower == nil {
+			return fmt.Errorf("settle requires a followed consensus authority")
+		}
+		track := arbiter.SettleTrackCommand{IndexerID: proof.GetIndexerId(), ExpectedGeneration: proof.GetExpectedGeneration(), PromotionSeqs: proof.GetPromotionSeqs()}
+		if _, err := r.follower.AuthorizeSettle(ctx, cmd, jws, track, proof.GetAuthorityJws(), r.cfg.IndexerID); err != nil {
+			return fmt.Errorf("settle authority: %w", err)
+		}
+	} else if err := r.authorizePromotion(ctx, cmd, jws); err != nil {
 		return fmt.Errorf("promote authority: %w", err)
 	}
 	if err := r.requireOwned(cmd.TableID); err != nil {
@@ -34,7 +39,7 @@ func (r *Role) handlePromote(ctx context.Context, m *pb.PromoteSafePartition, jw
 	mu.Lock()
 	defer mu.Unlock()
 
-	if settle {
+	if proof != nil {
 		return r.answerSettle(ctx, k, cmd)
 	}
 	if cmd.PromotionSeq <= r.state.Watermark(k) {
@@ -88,7 +93,7 @@ func (r *Role) resendStoredAck(ctx context.Context, k partitionKey, cmd arbiter.
 			return err
 		}
 		table := CHTableName(cmd.TableID)
-		mappings, err := r.safeMappings(ctx, r.cfg.SafeDatabase+"."+table, table, sch, cmd, ack.PostPartitionCommitment)
+		mappings, err := r.safeMappings(ctx, table, sch, cmd, ack.PostPartitionCommitment)
 		if err != nil {
 			return fmt.Errorf("refresh legacy promotion ack: %w", err)
 		}

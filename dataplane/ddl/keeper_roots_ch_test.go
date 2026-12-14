@@ -17,12 +17,12 @@ import (
 func createReplicatedAt(t *testing.T, conn clickhouse.Conn, database, table, path, replica string) {
 	t.Helper()
 	ctx := context.Background()
-	if err := conn.Exec(ctx, "CREATE DATABASE IF NOT EXISTS "+quoteIdent(database)); err != nil {
+	if err := conn.Exec(ctx, "CREATE DATABASE IF NOT EXISTS "+QuoteIdent(database)); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = conn.Exec(context.Background(), "DROP DATABASE IF EXISTS "+quoteIdent(database)+" SYNC") })
+	t.Cleanup(func() { _ = conn.Exec(context.Background(), "DROP DATABASE IF EXISTS "+QuoteIdent(database)+" SYNC") })
 	sql := fmt.Sprintf("CREATE TABLE %s.%s (x UInt64) ENGINE = ReplicatedMergeTree(%s, %s) ORDER BY x",
-		quoteIdent(database), quoteIdent(table), quoteLiteral(path), quoteLiteral(replica))
+		QuoteIdent(database), QuoteIdent(table), quoteLiteral(path), quoteLiteral(replica))
 	if err := conn.Exec(ctx, sql); err != nil {
 		t.Fatal(err)
 	}

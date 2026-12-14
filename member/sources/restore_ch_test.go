@@ -103,6 +103,23 @@ func TestRestoreSourceKeepsOnlyTheNeededPart(t *testing.T) {
 		t.Fatalf("%s holds %v after the restore, want only the scratch (no %s_r)", stage, got, scratch.Table)
 	}
 
+	// A differential containing only reused files exercises both descriptor
+	// reads and ClickHouse's explicit base override with a static key pair.
+	diff := objstore.BackupName(started.Add(time.Second), objstore.BackupIncremental)
+	mustExec(t, p.Peer, objstore.BackupSQL(bucket, owner, diff, name, creds))
+	index.Name, index.Kind, index.Base, index.ChainLength = diff, objstore.BackupIncremental, name, 2
+	body, err = json.Marshal(index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustExec(t, p.Peer, "INSERT INTO FUNCTION s3("+literal(bucket.IndexURL(owner, diff))+", "+literal(s3.AccessKeyID)+", "+literal(s3.Secret)+", 'RawBLOB') SELECT "+literal(string(body)))
+	diffScratch := newScratch(t, member, stage, "member-test_"+sfx+"_4", schema)
+	res = source.Fetch(context.Background(), need, schema, diffScratch)
+	if res.Outcome != OutcomeFetched || res.Err != nil {
+		t.Fatalf("differential fetch = %+v, want fetched", res)
+	}
+	requireOnePart(t, member, res, diffScratch, schema, need.PartRowLtHash, 3)
+
 	unlisted := need
 	unlisted.PartPhysHash = strings.Repeat("0", 32)
 	scratch2 := newScratch(t, member, stage, "member-test_"+sfx+"_2", schema)

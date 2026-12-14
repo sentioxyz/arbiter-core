@@ -70,10 +70,10 @@ func parsesAll(schemas []payloadexec.TableSchema, supported func(payloadexec.Tab
 }
 
 // admittedColumnTypes is the canonical admitted column-type set of rules v,
-// for v1 < v <= LatestRulesVersion. v3 admits v2's types.
+// for v1 < v <= LatestRulesVersion. v3 and v4 admit v2's types.
 func admittedColumnTypes(v uint32) []string {
 	switch v {
-	case RulesV2, RulesV3:
+	case RulesV2, RulesV3, RulesV4:
 		return AdmittedColumnTypesV2()
 	default:
 		panic(fmt.Sprintf("tableadmission: no admitted column-type set for rules v%d", v))

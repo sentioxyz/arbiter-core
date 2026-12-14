@@ -106,7 +106,6 @@ func NewAuthorityFollower(c *Client, cfg AuthorityFollowerConfig, logger *slog.L
 		return nil, err
 	}
 	f := &AuthorityFollower{c: c, cfg: cfg, path: filepath.Join(cfg.StateDir, AuthorityChainFile), logger: logger, chain: fresh}
-	f.fetch = f.fetchHistory
 	b, err := os.ReadFile(f.path)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
@@ -162,26 +161,10 @@ func (f *AuthorityFollower) Refresh(ctx context.Context) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, authorityRefreshTimeout)
 	defer cancel()
-	from := chain.Anchor.Epoch
-	h, err := f.fetch(ctx, from)
+	next, served, err := f.fetchVerifiedHistory(ctx, chain)
 	if status.Code(err) == codes.Unimplemented {
 		return ErrAuthorityHistoryUnimplemented
 	}
-	if err != nil {
-		return fmt.Errorf("authority follower: get consensus history: %w", err)
-	}
-	if h.GetNetworkId() != chain.Anchor.NetworkID || h.GetGenesisSnapshotId() != chain.Anchor.GenesisSnapshotID {
-		return fmt.Errorf("authority follower: arbiter serves network %q genesis %q, want %q %q",
-			h.GetNetworkId(), h.GetGenesisSnapshotId(), chain.Anchor.NetworkID, chain.Anchor.GenesisSnapshotID)
-	}
-	updates := make([]authority.SignedConsensusUpdate, len(h.GetUpdates()))
-	for i, u := range h.GetUpdates() {
-		updates[i] = authority.SignedConsensusUpdate{Update: wire.ConsensusParamsUpdateFromPB(u.GetUpdate()), AuthorityJWS: u.GetAuthorityJws()}
-	}
-	if want := from + uint64(len(updates)); h.GetCurrentEpoch() != want && h.GetCurrentEpoch() >= from {
-		return fmt.Errorf("authority follower: arbiter reports epoch %d but served history up to %d", h.GetCurrentEpoch(), want)
-	}
-	next, err := chain.Extend(from, updates)
 	if errors.Is(err, authority.ErrAuthorityFork) {
 		f.recordFork(err.Error())
 		return err
@@ -189,12 +172,12 @@ func (f *AuthorityFollower) Refresh(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("authority follower: %w", err)
 	}
-	if h.GetCurrentEpoch() < chain.Epoch {
+	if served < chain.Epoch {
 		f.logger.Warn("arbiter answered an authority history behind the verified chain; keeping the verified set",
-			"served_epoch", h.GetCurrentEpoch(), "verified_epoch", chain.Epoch)
+			"served_epoch", served, "verified_epoch", chain.Epoch)
 		return nil
 	}
-	if next.Epoch == chain.Epoch {
+	if next.Epoch == chain.Epoch && len(next.PriorPolicies) == len(chain.PriorPolicies) {
 		return nil
 	}
 	if err := f.persist(authorityChainFile{Chain: next}); err != nil {
@@ -238,19 +221,27 @@ func (f *AuthorityFollower) Run(ctx context.Context) error {
 
 // AuthorizePromotion authorizes a promotion token against the followed set.
 func (f *AuthorityFollower) AuthorizePromotion(ctx context.Context, cmd arbiter.PromoteSafePartition, token string) (string, error) {
-	return f.authorize(ctx, token, func(v *authority.Validator, cctx authority.ConsensusContext) (string, error) {
-		return v.AuthorizePromotionInContext(cmd, token, cctx)
+	return f.authorize(ctx, token, func(chain authority.AuthorityChain) (string, error) {
+		return chain.Validator(f.cfg.MaxTokenAge).AuthorizePromotionInContext(cmd, token, chain.Context())
 	})
 }
 
 // AuthorizeCleanup authorizes a cleanup token against the followed set.
 func (f *AuthorityFollower) AuthorizeCleanup(ctx context.Context, cmd arbiter.UnsafeCleanup, token string) (string, error) {
-	return f.authorize(ctx, token, func(v *authority.Validator, cctx authority.ConsensusContext) (string, error) {
-		return v.AuthorizeCleanupInContext(cmd, token, cctx)
+	return f.authorize(ctx, token, func(chain authority.AuthorityChain) (string, error) {
+		return chain.Validator(f.cfg.MaxTokenAge).AuthorizeCleanupInContext(cmd, token, chain.Context())
 	})
 }
 
-func (f *AuthorityFollower) authorize(ctx context.Context, token string, check func(*authority.Validator, authority.ConsensusContext) (string, error)) (string, error) {
+// AuthorizeSettle requires a fresh operational dispatch and the original
+// governance authorization under one snapshot of the followed chain.
+func (f *AuthorityFollower) AuthorizeSettle(ctx context.Context, cmd arbiter.PromoteSafePartition, token string, track arbiter.SettleTrackCommand, proof string, indexerID uint64) (string, error) {
+	return f.authorize(ctx, token, func(chain authority.AuthorityChain) (string, error) {
+		return chain.AuthorizeSettle(cmd, token, track, proof, indexerID, f.cfg.MaxTokenAge)
+	})
+}
+
+func (f *AuthorityFollower) authorize(ctx context.Context, token string, check func(authority.AuthorityChain) (string, error)) (string, error) {
 	f.mu.RLock()
 	epoch, forked := f.chain.Epoch, f.forked
 	f.mu.RUnlock()
@@ -269,24 +260,69 @@ func (f *AuthorityFollower) authorize(ctx context.Context, token string, check f
 	if forked != "" {
 		return "", fmt.Errorf("%w: %s", authority.ErrAuthorityFork, forked)
 	}
-	addr, err := check(chain.Validator(f.cfg.MaxTokenAge), chain.Context())
+	addr, err := check(chain)
 	if err != nil {
 		return "", fmt.Errorf("authority epoch %d: %w", chain.Epoch, err)
 	}
 	return addr, nil
 }
 
-func (f *AuthorityFollower) fetchHistory(ctx context.Context, from uint64) (*pb.ConsensusHistory, error) {
-	var out *pb.ConsensusHistory
+func verifyHistory(chain authority.AuthorityChain, h *pb.ConsensusHistory) (authority.AuthorityChain, error) {
+	from := chain.Anchor.Epoch
+	if h.GetNetworkId() != chain.Anchor.NetworkID || h.GetGenesisSnapshotId() != chain.Anchor.GenesisSnapshotID {
+		return chain, fmt.Errorf("authority follower: arbiter serves network %q genesis %q, want %q %q",
+			h.GetNetworkId(), h.GetGenesisSnapshotId(), chain.Anchor.NetworkID, chain.Anchor.GenesisSnapshotID)
+	}
+	updates := make([]authority.SignedConsensusUpdate, len(h.GetUpdates()))
+	for i, u := range h.GetUpdates() {
+		updates[i] = authority.SignedConsensusUpdate{Update: wire.ConsensusParamsUpdateFromPB(u.GetUpdate()), AuthorityJWS: u.GetAuthorityJws()}
+	}
+	if want := from + uint64(len(updates)); h.GetCurrentEpoch() != want && (len(updates) != 0 || h.GetCurrentEpoch() >= from) {
+		return chain, fmt.Errorf("authority follower: arbiter reports epoch %d but served history up to %d", h.GetCurrentEpoch(), want)
+	}
+	return chain.Extend(from, updates)
+}
+
+// Validate inside the retry loop, before a successful RPC can make an
+// untrusted voter the preferred peer. A verified fork must not be retried
+// away; invalid responses only disqualify that peer for this refresh.
+func (f *AuthorityFollower) fetchVerifiedHistory(ctx context.Context, chain authority.AuthorityChain) (authority.AuthorityChain, uint64, error) {
+	from := chain.Anchor.Epoch
+	if f.fetch != nil { // test seam
+		h, err := f.fetch(ctx, from)
+		if err != nil {
+			return chain, 0, err
+		}
+		next, err := verifyHistory(chain, h)
+		return next, h.GetCurrentEpoch(), err
+	}
+	var next authority.AuthorityChain
+	var served uint64
+	var validationErr error
+	rejected := make(map[*grpc.ClientConn]bool)
 	err := f.c.WithLeaderRetry(ctx, func(ctx context.Context, conn *grpc.ClientConn) error {
+		if rejected[conn] {
+			return status.Error(codes.Unavailable, "invalid authority history from this voter")
+		}
 		h, err := pb.NewConsensusHistoryServiceClient(conn).GetConsensusHistory(ctx, &pb.GetConsensusHistoryRequest{FromEpoch: from})
 		if err != nil {
 			return err
 		}
-		out = h
+		next, validationErr = verifyHistory(chain, h)
+		if validationErr != nil {
+			if errors.Is(validationErr, authority.ErrAuthorityFork) || len(rejected)+1 == len(f.c.order) {
+				return status.Error(codes.DataLoss, "invalid authority history")
+			}
+			rejected[conn] = true
+			return status.Error(codes.Unavailable, "invalid authority history from this voter")
+		}
+		served = h.GetCurrentEpoch()
 		return nil
 	})
-	return out, err
+	if validationErr != nil && status.Code(err) != codes.Unimplemented {
+		return chain, 0, validationErr
+	}
+	return next, served, err
 }
 
 func (f *AuthorityFollower) persist(state authorityChainFile) error {
