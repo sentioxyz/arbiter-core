@@ -12,14 +12,15 @@ concurrency:
 jobs:
   release:
     name: validate, tag, and release
-    runs-on: ubuntu-24.04
+    if: github.ref == 'refs/heads/main'
+    runs-on: [self-hosted]
     timeout-minutes: 60
     permissions:
       contents: write
     steps:
       - name: refuse to cut from anything but main
-        if: github.ref != 'refs/heads/main'
         run: |
+          if [ "$GITHUB_REF" = refs/heads/main ]; then exit 0; fi
           {
             echo "### Refused to cut a release"
             echo "Cut Release runs on \`main\` only, but was dispatched on \`${GITHUB_REF}\`."

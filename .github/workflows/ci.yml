@@ -14,7 +14,12 @@ concurrency:
 
 jobs:
   test:
-    runs-on: ubuntu-24.04
+    # arbiter-core is public, so untrusted fork PRs must never execute on a
+    # self-hosted runner with access to its persistent workspace and network.
+    if: >-
+      github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -28,7 +33,11 @@ jobs:
         run: bazel test --build_tests_only --@rules_go//go/config:race //... --test_output=errors
 
   integration-clickhouse:
-    runs-on: ubuntu-24.04
+    # Keep the same fork-safety boundary as the test job.
+    if: >-
+      github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted]
     # Every ClickHouse server version a deployment may run. 26.8 prints a
     # parenthesized single-column key in system.tables where 25.8 and 26.3
     # do not (arbiter-core#86); a 25.8-only job hid that.
@@ -147,7 +156,13 @@ jobs:
           docker network rm "${network}" >/dev/null 2>&1 || true
 
   clickhouse-mechanics:
-    runs-on: ubuntu-24.04
+    # Keep the same fork-safety boundary as the test job. The suite restarts
+    # one of its servers, so it runs on its own pair, never on the
+    # integration-clickhouse servers.
+    if: >-
+      github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted]
     timeout-minutes: 60
     # 26.3 is what devnet2 and testnet-v2 run; 26.8 is the next server.
     # REPLACE PARTITION's restart behaviour differs between them
@@ -174,7 +189,13 @@ jobs:
         run: bash scripts/ci/clickhouse-mechanics.sh --cleanup
 
   member-confinement:
-    runs-on: ubuntu-24.04
+    # Keep the same fork-safety boundary as the test job. The suite runs on
+    # its own fenced server, peer and MinIO, never on the
+    # integration-clickhouse servers.
+    if: >-
+      github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted]
     timeout-minutes: 30
     strategy:
       fail-fast: false
